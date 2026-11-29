@@ -64,7 +64,7 @@ test('the corrected star attributes reach every invasion version and the bestiar
 });
 
 test('installed operator records match the validated local build and source fingerprints', { skip: !local }, () => {
-  for (const name of ['chess', 'enemies', 'waves', 'items', 'bands', 'effects', 'backups']) {
+  for (const name of ['chess', 'enemies', 'waves', 'items', 'bands', 'bonds', 'effects', 'backups']) {
     assert.deepEqual(installed[name], read(`local-client-data/built/${name}.json`), name);
   }
   const manifest = read('local-client-data/manifest.json');

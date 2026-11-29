@@ -262,6 +262,8 @@ export function popupView({ open, pub, priv = null, myId, field = null, units = 
   if (!isObj(open) || typeof open.id !== 'string' || !open.id) return null;
   const ownerId = typeof open.ownerId === 'string' && open.ownerId ? open.ownerId : myId;
   const self = ownerId === myId;
-  const entry = playerBonds({ pub, priv, myId, ownerId, live }).find((b) => isObj(b) && b.bondId === open.id) || null;
+  const state = playerBonds({ pub, priv, myId, ownerId, live }).find((b) => isObj(b) && b.bondId === open.id) || null;
+  const tuned = pub?.allianceBondView?.[open.id];
+  const entry = tuned ? { ...state, ...tuned } : state;
   return { bondId: open.id, ownerId, self, name: self ? null : nameOf(pub, ownerId), entry, priv: self ? priv : ownerBoard(field, ownerId, units) };
 }

@@ -111,7 +111,7 @@ export class BattleSpawns {
     }
     // A cross-camp monster carries its own prepared attributes. Template overrides
     // belong to the original scripted wave and must not replace this piece's stats.
-    // Leave the official record's abilities, movement class, range and weight intact.
+    // Only explicitly prepared stats replace the stage or native elite values.
     const stats = spawnStats(opts.stats);
     if (stats) def = { ...def, ...stats };
     const route = opts.route ? normalizeRoute(opts.route) : this._routeFor(opts.routeIndex ?? 0);

@@ -85,9 +85,13 @@ function CampRoster({ players, camp, myId, selectedSeat, inPrep, canInspect, onS
             <${PlayerFace} player=${player} camp=${camp} />
             <span class="duel-roster__search"><${Icon} name="search" /></span>
           </button>
-          <span class="duel-roster__name" title=${name}>${name}
-            ${player?.playerId === myId ? html`<small>${t('你自己')}</small>` : null}
-          </span>
+          <div class="duel-roster__identity">
+            <span class="duel-roster__name" title=${name}>${name}</span>
+            ${Number.isInteger(player?.shopLevel) ? html`<span class="duel-roster__level">
+              ${t('商店等级')} <b class="num">${player.shopLevel}</b>
+            </span>` : null}
+            ${player?.playerId === myId ? html`<small class="duel-roster__self">${t('你自己')}</small>` : null}
+          </div>
         </div>
         <div class="duel-roster__bonds">
           ${activeBonds.length ? activeBonds.map(bond => {

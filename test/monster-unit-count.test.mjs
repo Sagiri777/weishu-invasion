@@ -1,8 +1,9 @@
+import './helpers/default-balance.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getVersionData as monsterData } from '../game/server/data.js';
 import { GameData as MonsterData } from '../game/server/match/gamedata.js';
-import { bannedChessForBonds } from '../game/server/match/pool.js';
+import { bannedChessForBonds, drawDisabledBonds } from '../game/server/match/pool.js';
 import { createRng } from '../game/server/sim/rng.js';
 import { MatchCombat } from '../game/server/match/match/combat.js';
 import { waveFromLineup } from '../game/server/match/monsterWave.js';
@@ -59,7 +60,7 @@ test('the per-core cap cannot make the enabled seven-species tier unobtainable',
   }
 });
 
-test('unit size is per rank and highest enabled tier, counting distinct deployed species per player', () => {
+test('unit size is per rank and highest reached tier, counting distinct deployed species per player', () => {
   const nonmember = 'chess_mon_enemy_1422_lrsldr';
   const golden = `${ids[0]}_b`;
   const copies = (spawns) => spawns.find((s) => s.enemyKey === 'enemy_1007_slime')?.count;
@@ -72,10 +73,26 @@ test('unit size is per rank and highest enabled tier, counting distinct deployed
   const counts = payload(upper).spawns;
   assert.deepEqual(counts.filter((s) => s.sourcePlayerId === 'invasion-a').map((s) => s.count).sort((a, b) => a - b), [8, 8, 8, 8, 8, 8, 9]);
   assert.deepEqual(counts.filter((s) => s.sourcePlayerId === 'invasion-b').map((s) => s.count), [2, 2]);
-  assert.equal(copies(payload(lineup(ids.slice(0, 4)), [slug]).spawns), 2);
   assert.equal(copies(payload([...lineup(ids.slice(0, 3)), ...lineup([ids[3]], 'invasion-b', 13)]).spawns), 2);
   assert.equal(waveFromLineup(base, lineup([nonmember])).spawns[0].count, 2);
   assert.equal(waveFromLineup(base, lineup(ids.slice(0, 7)), monster).spawns[0].count, 8);
+});
+
+test('a drawn-out Originium Slug covenant still grants reinforcements at both thresholds', () => {
+  const draw = drawDisabledBonds(monster, createRng(7));
+  assert.ok(draw.drawn.includes(slug));
+  assert.ok(!draw.drawn.includes('mon_main_infection'));
+  const recruitable = ids.filter(id => !draw.banned.includes(id));
+  assert.equal(recruitable.length, 8);
+  for (const [species, tier, expectedCount] of [[3, 0, 2], [4, 1, 5], [7, 2, 8]]) {
+    const published = payload(lineup(recruitable.slice(0, species)), draw.drawn);
+    const wave = applyOpsWave(base, JSON.parse(JSON.stringify(published)), defender);
+    assert.equal(wave.spawns.length, species);
+    for (const spawn of wave.spawns) {
+      assert.equal(spawn.invasionBonds.tiers[slug] || 0, tier);
+      assert.equal(spawn.count, expectedCount);
+    }
+  }
 });
 
 test('the receiving red gates spawn each creature and 联防 only repeats the one that leaked', () => {
@@ -157,6 +174,7 @@ test('tier six begins with one creature and upgrades to two across both invasion
     spawns: wave.spawns.map((spawn) => ({ ...spawn, time: 0 })) });
   while (battle.time < 4 && !battle.finished) battle.step();
   const gopnik = (id) => battle.enemies.filter((e) => e.defId === id).map((e) => [e.s.maxHp, e.s.atk]);
-  assert.deepEqual(gopnik('enemy_2002_bearmi'), [[26400, 2080]]);
-  assert.deepEqual(gopnik('enemy_2002_bearmi_2'), [[72000, 2600], [72000, 2600]]);
+  assert.deepEqual(gopnik('enemy_2002_bearmi'), [[11000 * 2.3, 1600 * 1.6]]);
+  const upgraded = [30000 * 2.3, 2000 * 1.6];
+  assert.deepEqual(gopnik('enemy_2002_bearmi_2'), [upgraded, upgraded]);
 });

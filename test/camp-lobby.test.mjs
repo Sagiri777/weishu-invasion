@@ -13,7 +13,9 @@ import { connectCampLobbies } from '../bridge/camp-lobby.js';
 import { roomFacts } from '../game_ops/public/js/screens/room.js';
 import { phaseTotalSeconds as alliancePhaseSeconds } from '../game_ops/public/js/ui/gameLogic/phases.js';
 import { phaseTotalSeconds as invasionPhaseSeconds } from '../game/public/js/ui/gameLogic/phases.js';
-import { createDuel, duelRound, duelSource, monsterSeatFor, opsSeatFor, readDuel, removeDuel, writeDuel } from '../bridge/duel.js';
+import { createDuel, duelRound, duelSource, readDuel, removeDuel, writeDuel } from '../bridge/duel.js';
+import { attachAudit } from '../game_ops/server/match/audit.js';
+import { createRegistry } from '../game_ops/server/match/effectsMeta.js';
 import { MatchCombat as OpsCombat } from '../game_ops/server/match/match/combat.js';
 import { MatchCombat as InvasionCombat } from '../game/server/match/match/combat.js';
 import { MatchSettle as OpsSettle } from '../game_ops/server/match/match/settle.js';
@@ -29,6 +31,9 @@ import { createRng } from '../game/server/sim/rng.js';
 import { TestClient } from '../game/test/helpers/wsClient.js';
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+const FOUR_SEATS = { ops: [0, 1, 2, 3], monster: [0, 1, 2, 3] };
+const TWO_SEATS = { ops: [0, 1], monster: [0, 1] };
+const ONE_SEAT = { ops: [0], monster: [0] };
 
 class MatchProbe {
   constructor(opts) { this.opts = opts; }
@@ -380,8 +385,53 @@ test('only the shared host starts both prepared halves of a full lobby', (t) => 
   assert.deepEqual(blueMatch.opts.duel, redMatch.opts.duel);
 });
 
+for (const size of [1, 2, 3]) {
+  test(`a balanced ${size}v${size} lobby starts with its occupied seats`, (t) => {
+    const { ops, monster, player } = setup(t);
+    const host = player(monster, 'Red host');
+    const defender = player(ops, 'Blue guest');
+    const spectator = player(monster, 'Observer');
+    assert.equal(monster.create(host.session, { mode: 'coop' }).ok, true);
+    const code = host.session.roomCode;
+    const facts = () => roomFacts(host.state(), host.session.playerId);
+    assert.equal(facts().canStart, false);
+    assert.equal(monster.start(host.session).error, ERR.NOT_READY);
+
+    assert.equal(ops.join(defender.session, { code }).ok, true);
+    assert.equal(ops.join(defender.session, { code, seat: 3 }).ok, true);
+    assert.equal(monster.spectate(spectator.session, { code }).ok, true);
+    for (let i = 1; i < size; i++) {
+      assert.equal(monster.addBot(host.session, { camp: 'ops', seat: i - 1 }).ok, true);
+      assert.equal(monster.addBot(host.session, { camp: 'monster', seat: i + 1 }).ok, true);
+    }
+    assert.equal(facts().canStart, false, 'an unready defender still blocks a balanced room');
+    assert.equal(monster.start(host.session).error, ERR.NOT_READY);
+    assert.equal(ops.ready(defender.session, { ready: true }).ok, true);
+
+    assert.equal(monster.addBot(host.session, { camp: 'monster', seat: 1 }).ok, true);
+    assert.equal(facts().canStart, false, 'unequal occupied seats prevent start');
+    assert.equal(monster.start(host.session).error, ERR.NOT_READY);
+    assert.equal(monster.removeBot(host.session, { camp: 'monster', seat: 1 }).ok, true);
+
+    const [blueRoom, redRoom] = [ops.rooms.get(code), monster.rooms.get(code)];
+    assert.equal(facts().canStart, true);
+    assert.deepEqual(monster.start(host.session), { ok: true });
+    assert.equal(blueRoom.match.started, true);
+    assert.equal(redRoom.match.started, true);
+    const seats = {
+      ops: [...Array(size - 1).keys(), 3],
+      monster: [0, ...Array.from({ length: size - 1 }, (_, i) => i + 2)],
+    };
+    assert.deepEqual(blueRoom.match.opts.seats.map(s => s.seat), seats.ops);
+    assert.deepEqual(redRoom.match.opts.seats.map(s => s.seat), seats.monster);
+    assert.deepEqual(blueRoom.match.opts.duel, redRoom.match.opts.duel);
+    assert.deepEqual(redRoom.match.opts.duel.seats, seats);
+    assert.deepEqual(redRoom.match.opts.spectators, [spectator.session.playerId]);
+  });
+}
+
 test('four submitted lanes stay distinct, rotate, and end from the same round result', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(FOUR_SEATS);
   t.after(() => removeDuel(duel));
   const players = Array.from({ length: 4 }, (_, seat) => ({ seat, playerId: `ops-${seat}`, lp: 10 }));
   const opsPolls = [], invasionPolls = [];
@@ -408,7 +458,6 @@ test('four submitted lanes stay distinct, rotate, and end from the same round re
   assert.equal(invasion.phase, 'COMBAT');
   assert.deepEqual([...ops._duelWaves.values()].map(wave => wave.spawns[0].enemyKey), ['enemy-1', 'enemy-2', 'enemy-3', 'enemy-0']);
   assert.equal(new Set([...ops._duelWaves.values()].map(wave => wave.sourceId)).size, 4);
-  for (const player of players) assert.equal(opsSeatFor(monsterSeatFor(player.seat, 14), 14), player.seat);
   const result = duelRound(players, { 'ops-1': 2, 'ops-3': 3 }, 14);
   assert.deepEqual(result.pool, { ops: 35 });
   assert.equal(result.winner, 'ops');
@@ -422,12 +471,12 @@ test('four submitted lanes stay distinct, rotate, and end from the same round re
 });
 
 test('4v4 camps with one human each get the same full prep time when the second camp enters', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(ONE_SEAT);
   const ops = makeAlliance({ humans: 1, fake: true });
   const monster = makeInvasion({ humans: 1, fake: true });
   t.after(() => { ops.m.dispose(); monster.m.dispose(); removeDuel(duel); });
   ops.m.opts.duel = monster.m.opts.duel = duel;
-  const secondsByRound = [40, 45, 51, 56, 62, 67, 72, 78, 83, 88, 94, 99, 105, 110];
+  const secondsByRound = [45, 55, 66, 76, 87, 97, 107, 118, 128, 138, 149, 159, 170, 180];
   for (const [index, seconds] of secondsByRound.entries()) {
     const round = index + 1;
     const [first, second] = round % 2 ? [ops, monster] : [monster, ops];
@@ -448,7 +497,7 @@ test('4v4 camps with one human each get the same full prep time when the second 
 });
 
 test('the 4v4 prep deadline launches combat with unfinished players and remains visible to a ready camp', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(ONE_SEAT);
   const ops = makeAlliance({ humans: 1, fake: true, instant: false });
   const monster = makeInvasion({ humans: 1, fake: true, instant: false });
   t.after(() => { ops.m.dispose(); monster.m.dispose(); removeDuel(duel); });
@@ -459,7 +508,7 @@ test('the 4v4 prep deadline launches combat with unfinished players and remains 
   }
   ops.sched.advance(200);
   const deadline = monster.m.deadline;
-  assert.equal(deadline - monster.sched.now(), 40_000);
+  assert.equal(deadline - monster.sched.now(), 45_000);
   assert.equal(ops.m.alivePlayers()[0].setReady(true).ok, true);
   ops.sched.advance(200);
   assert.equal(ops.m.publicView().duelWaiting, true);
@@ -480,12 +529,50 @@ test('the 4v4 prep deadline launches combat with unfinished players and remains 
   assert.deepEqual(monster.logs.error, []);
 });
 
+test('an early-ready camp waits through the full final-round prep even if the other camp enters late', (t) => {
+  const previous = process.env.OPS_MODE;
+  process.env.OPS_MODE = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPS_MODE;
+    else process.env.OPS_MODE = previous;
+  });
+  const duel = createDuel(ONE_SEAT);
+  const ops = makeAlliance({ humans: 1, fake: true, instant: false });
+  const monster = makeInvasion({ humans: 1, fake: true, instant: false });
+  t.after(() => { ops.m.dispose(); monster.m.dispose(); removeDuel(duel); });
+  t.mock.method(Date, 'now', () => ops.sched.now());
+  for (const side of [ops, monster]) side.m.opts.duel = duel;
+
+  const round = 14;
+  ops.m._startRoundAfterOffers(round);
+  ops.runToPhase('PREP', round);
+  assert.equal(ops.m.alivePlayers()[0].setReady(true).ok, true);
+  ops.sched.advance(90_000);
+  assert.equal(ops.m.publicView().duelWaiting, true);
+  monster.sched.advance(ops.sched.now() - monster.sched.now());
+  monster.m._startRoundAfterOffers(round);
+  monster.runToPhase('PREP', round);
+  const deadline = monster.m.deadline;
+  assert.equal(deadline - monster.sched.now(), 180_000);
+  ops.sched.advance(deadline - ops.sched.now() - 1);
+  assert.equal(ops.m.phase, 'PREP');
+  assert.equal(ops.m.publicView().deadline, deadline);
+  assert.equal(ops.m.ended, false);
+
+  monster.sched.advance(deadline - monster.sched.now());
+  assert.equal(monster.m.alivePlayers()[0].ready, true);
+  ops.runToPhase('COMBAT', round, { maxTime: 100 });
+  monster.runToPhase('COMBAT', round, { maxTime: 100 });
+  assert.deepEqual(ops.logs.error, []);
+  assert.deepEqual(monster.logs.error, []);
+});
+
 test('both camps see current preparations and the same rotating attack and defense pairings', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(FOUR_SEATS);
   const seats = (camp) => Array.from({ length: 4 }, (_, seat) => ({
     seat, playerId: `${camp}-${seat}`, name: `${camp} P${seat + 1}`, connected: true,
   }));
-  const ops = makeAlliance({ seats: seats('ops'), fake: true });
+  const ops = makeAlliance({ seats: seats('ops') });
   const monster = makeInvasion({ seats: seats('monster'), fake: true });
   t.after(() => { ops.m.dispose(); monster.m.dispose(); removeDuel(duel); });
   for (const { m } of [ops, monster]) {
@@ -504,6 +591,7 @@ test('both camps see current preparations and the same rotating attack and defen
   defender.hand[0] = benched;
   const bondId = Object.keys(ops.m.gd.raw.bonds)[0];
   defender.bonds[bondId] = { count: 1, layers: 7, tier: 0, active: false };
+  defender.bonds.steadShip = { count: 2, layers: 40, tier: 1, active: true };
   ops.sched.advance(500);
   monster.sched.advance(500);
   ops.sched.advance(500);
@@ -514,9 +602,29 @@ test('both camps see current preparations and the same rotating attack and defen
     ['monster-0', 'ops-0'], ['monster-1', 'ops-1'], ['monster-2', 'ops-2'], ['monster-3', 'ops-3'],
   ]);
   assert.deepEqual(lanes[0].defender.formation.units.map(u => [u.id, u.x, u.y]), [[deployed.uid, col, row]]);
+  const preview = ops.m._unitStatsOf(defender).find(u => u.uid === deployed.uid);
+  assert.ok(preview.maxHp > preview.base.maxHp);
+  assert.ok(Math.abs(preview.maxHp / preview.base.maxHp - 1.73) < 0.002);
+  assert.deepEqual(lanes[0].defender.formation.units[0].previewStats, preview);
   assert.equal(lanes[0].defender.formation.bonds.find(b => b.bondId === bondId)?.layers, 7);
   assert.equal(lanes[0].defender.hand, undefined);
   assert.equal(lanes[0].gateLeaks, null);
+
+  assert.deepEqual(lanes.map(({ attacker, defender }) => [attacker.shopLevel, defender.shopLevel]), Array.from({ length: 4 }, () => [1, 1]));
+  for (const [m, player] of [[ops.m, defender], [monster.m, monster.m.order[1]]]) {
+    player.funds = player.shop.upgradePrice;
+    assert.deepEqual(m.handle(player.playerId, { t: 'g.levelUp' }), { ok: true });
+  }
+  ops.sched.advance(500);
+  monster.sched.advance(500);
+  ops.sched.advance(500);
+  const upgraded = ops.m.publicView().duelMatchups;
+  assert.deepEqual(upgraded, monster.m.publicView().duelMatchups);
+  assert.equal(upgraded[0].defender.shopLevel, 2);
+  assert.equal(upgraded[1].attacker.shopLevel, 2);
+  assert.equal(upgraded[0].attacker.shopLevel, 1);
+  assert.equal(upgraded[1].defender.shopLevel, 1);
+  assert.deepEqual(upgraded[0].defender.formation.units, lanes[0].defender.formation.units);
   const maps = ops.m.publicView().duelFormationMaps;
   assert.deepEqual(maps, monster.m.publicView().duelFormationMaps);
   assert.equal(maps.ops.rect.r1, 12);
@@ -545,6 +653,8 @@ test('both camps see current preparations and the same rotating attack and defen
   for (const { m } of [ops, monster]) {
     const lane = m.publicView().duelMatchups[1];
     assert.equal(lane.defender.playerId, 'ops-0');
+    assert.equal(lane.defender.shopLevel, 2);
+    assert.equal(lane.attacker.shopLevel, 2);
     assert.equal(lane.fieldId, 'n:ops-0');
     assert.equal(lane.gateLeaks, 2);
   }
@@ -552,7 +662,7 @@ test('both camps see current preparations and the same rotating attack and defen
 });
 
 test('invasion viewers receive lane completion, keep it on watch and reconnect, and switch to the joint battle', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(FOUR_SEATS);
   const alliance = makeAlliance({ humans: 4, fake: true });
   const invasion = makeInvasion({ humans: 4, fake: true, data: { ...INVASION_DATA, config: { ...INVASION_DATA.config, monsterOnly: true } } });
   t.after(() => { alliance.m.dispose(); invasion.m.dispose(); removeDuel(duel); });
@@ -666,7 +776,7 @@ test('invasion viewers receive lane completion, keep it on watch and reconnect, 
 });
 
 test('disconnected duel humans are temporarily controlled by AI on both sides', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(FOUR_SEATS);
   t.after(() => removeDuel(duel));
   for (const createMatch of [makeAlliance, makeInvasion]) {
     const { m } = createMatch({ humans: 4, fake: true });
@@ -749,7 +859,7 @@ test('duel snapshots count invading enemies that actually reach the exit gate', 
 });
 
 test('alliance settlement includes timeouts after joint or separate battles', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(TWO_SEATS);
   const settle = (joint) => {
     const { m } = makeAlliance({ humans: 2, seats: [
       { playerId: 'blue-1', name: 'Blue 1' }, { playerId: 'blue-2', name: 'Blue 2' }, null, null,
@@ -784,8 +894,39 @@ test('alliance settlement includes timeouts after joint or separate battles', (t
   assert.equal(separate.published.winner, 'monster');
 });
 
+test('alliance base income includes two extra coins and can be withheld by a strategy', (t) => {
+  const duel = createDuel(TWO_SEATS);
+  const registry = createRegistry();
+  registry.global('withhold-income', {
+    onIncome(_ctx, ev) {
+      if (ev.round === 3) ev.income = 0;
+    },
+  });
+  const blue = makeAlliance({ humans: 1, bots: 1, fake: true, registry, duel });
+  const red = makeInvasion({ humans: 1, bots: 1, fake: true });
+  t.after(() => {
+    blue.m.dispose();
+    red.m.dispose();
+    removeDuel(duel);
+  });
+  const audit = attachAudit(blue.m, { invariants: false });
+  for (const [m, bonus] of [[blue.m, 2], [red.m, 0]]) {
+    m.opts.duel = duel;
+    const seats = m.alivePlayers();
+    for (let round = 1; round <= 14; round++) {
+      const before = seats.map(p => p.funds);
+      m._startRoundAfterOffers(round);
+      assert.equal(m.gd.income(round), Math.min(3 + round, 12) + bonus);
+      const base = m === blue.m && round === 3 ? 0 : m.gd.income(round);
+      assert.deepEqual(seats.map((p, i) => p.funds - before[i]), [base, base], `round ${round}`);
+      for (const player of seats) player.endPrep();
+    }
+  }
+  assert.deepEqual(audit.violations, []);
+});
+
 test('next-round funds use personal defence and the final cross-camp damage', (t) => {
-  const duel = createDuel();
+  const duel = createDuel(TWO_SEATS);
   t.after(() => removeDuel(duel));
   const goal = { enemyKey: 'enemy_1422_lrsldr', sourcePlayerId: 'red', goalReached: true, counted: true };
   const timeout = { ...goal, goalReached: false };
@@ -806,7 +947,7 @@ test('next-round funds use personal defence and the final cross-camp damage', (t
       loss: 1, alliance: [0, 1], invasion: 1 },
   ];
   for (const [index, { lane, joint, loss, alliance, invasion }] of scenarios.entries()) {
-    const blue = makeAlliance({ mode: 'coop', humans: 2, fake: true });
+    const blue = makeAlliance({ mode: 'coop', humans: 2, fake: true, duel });
     const red = makeInvasion({ mode: 'coop', humans: 2, fake: true });
     try {
       for (const { m } of [blue, red]) {
@@ -837,7 +978,8 @@ test('next-round funds use personal defence and the final cross-camp damage', (t
       red.m.settle(null, null);
       assert.deepEqual([leaker.pendingFunds, helper.pendingFunds], alliance, 'one defensive payout');
       assert.deepEqual(invaders.map(player => player.pendingFunds), [invasion, invasion], 'one team payout');
-      for (const [player, bonus] of [[leaker, alliance[0]], [helper, alliance[1]], ...invaders.map(p => [p, invasion])]) {
+      const payouts = [[leaker, alliance[0]], [helper, alliance[1]], ...invaders.map(p => [p, invasion])];
+      for (const [player, bonus] of payouts) {
         const next = blue.m.round + 1;
         const before = player.funds;
         player.startRound(next);
@@ -904,7 +1046,7 @@ test('invasion supply and shop drafts grant personal bonuses through purchases a
 test('the two match engines leave round 14 with the same life totals and complementary results', (t) => {
   const mode = process.env.OPS_MODE;
   process.env.OPS_MODE = '1';
-  const duel = createDuel();
+  const duel = createDuel(FOUR_SEATS);
   t.after(() => {
     if (mode === undefined) delete process.env.OPS_MODE;
     else process.env.OPS_MODE = mode;
@@ -935,33 +1077,56 @@ test('the two match engines leave round 14 with the same life totals and complem
   assert.deepEqual(invasion.logs.error, []);
 });
 
-test('two concurrent eight-seat duels stay isolated through all 14 rounds', (t) => {
+test('concurrent balanced duels rotate real seats and settle all 14 rounds', (t) => {
   const mode = process.env.OPS_MODE;
   process.env.OPS_MODE = '1';
   t.after(() => {
     if (mode === undefined) delete process.env.OPS_MODE;
     else process.env.OPS_MODE = mode;
   });
-  const matches = [9, 13].map((life) => {
-    const duel = createDuel();
-    const alliance = makeAlliance({ humans: 4, fake: true, captureFrames: false });
-    const invasion = makeInvasion({ humans: 4, fake: true, captureFrames: false });
+  const seatLists = [
+    { ops: [2], monster: [3] },
+    { ops: [1, 3], monster: [0, 2] },
+    { ops: [0, 2, 3], monster: [0, 1, 3] },
+    { ops: [0, 1, 2, 3], monster: [0, 1, 2, 3] },
+  ];
+  const matches = seatLists.map((seats, index) => {
+    const life = 9 + index;
+    const duel = createDuel(seats);
+    const players = (camp) => seats[camp].map(seat => ({ seat, playerId: `${camp}-${seat}`, name: `P${seat + 1}`, connected: true }));
+    const alliance = makeAlliance({ seats: players('ops'), fake: true, captureFrames: false });
+    const invasion = makeInvasion({ seats: players('monster'), fake: true, captureFrames: false });
+    const rounds = new Map();
+    const begin = alliance.m._beginCombat;
+    alliance.m._beginCombat = function () {
+      rounds.set(this.round, this.publicView().duelMatchups.map(({ attackerSeat, defenderSeat, attacker, defender }) => ({
+        attackerSeat, defenderSeat, attacker: attacker?.playerId, defender: defender?.playerId,
+        sourceId: this._duelWaves.get(defenderSeat)?.sourceId,
+      })));
+      return begin.call(this);
+    };
     t.after(() => { alliance.m.dispose(); invasion.m.dispose(); removeDuel(duel); });
     for (const side of [alliance, invasion]) {
       side.m.opts.duel = duel;
       for (const player of side.m.alivePlayers()) player.lp = life;
       side.m._startRoundAfterOffers(1);
     }
-    return { alliance, invasion, duel, life };
+    return { alliance, invasion, duel, life, seats, rounds };
   });
   const sides = matches.flatMap(({ alliance, invasion }) => [alliance, invasion]);
   for (let step = 0; step < 12_000 && sides.some((side) => !side.ended); step++) {
-    for (const side of sides) if (!side.ended) side.sched.runNext();
+    for (const side of sides) if (!side.ended) side.drive(() => side.ended, { ready: false, maxSteps: 1 });
   }
-  for (const { alliance, invasion, duel, life } of matches) {
+  for (const { alliance, invasion, duel, life, seats, rounds } of matches) {
+    const size = seats.ops.length;
     for (let round = 1; round <= 14; round++) {
-      assert.equal(readDuel(duel, `round-${round}-result`)?.pool.ops, life * 4);
-      assert.equal(readDuel(duel, `round-${round}-lineups`)?.spawns.length, 4);
+      assert.equal(readDuel(duel, `round-${round}-result`)?.pool.ops, life * size, `${size}v${size}, round ${round}`);
+      assert.deepEqual(Object.keys(readDuel(duel, `round-${round}-lineups`).spawns).map(Number), seats.monster);
+      assert.deepEqual(rounds.get(round), seats.monster.map((attackerSeat, i) => {
+        const defenderSeat = seats.ops[(i + size - (round - 1) % size) % size];
+        return { attackerSeat, defenderSeat, sourceId: duelSource(duel, round, attackerSeat),
+          attacker: `monster-${attackerSeat}`, defender: `ops-${defenderSeat}` };
+      }));
     }
     assert.equal(alliance.ended?.victory, true);
     assert.equal(invasion.ended?.victory, false);

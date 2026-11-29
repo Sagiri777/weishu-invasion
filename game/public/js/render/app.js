@@ -392,7 +392,7 @@ export async function createFieldView(host, options = {}) {
     impostorSlot: () => impSlot++,
     clipAllowed: () => clipAllowed,
     viewport: () => vp,
-    loadLevel: () => loadLevel,
+    loadLevel: unitLoadLevel,
     surfaceLayer: (row) => tiles.surfaceLayer(row),
   };
   // the prep landings' generic sounds ahead of the first round start (audio.js warmLandings: a download would bunch the
@@ -449,7 +449,7 @@ export async function createFieldView(host, options = {}) {
   ofx.init().then((ok) => { if (!destroyed && ok) { syncOfficialFx(); wiring.ready(); } }, () => {});
   // battle devices (crates / turrets as sim units): the official crate mesh in the 3D scene, else a Pixi box
   ctx.createBox = (spec) => switchableBox({ board: () => board3d, pixi: () => tiles.createBox(), spec });
-  const impostors = new ImpostorAtlas(app.renderer);
+  let impostors = new ImpostorAtlas(app.renderer);
   setupCleanup.push(() => impostors.destroy());
   ctx.impostors = impostors;
   tiles.setView(bandFor('prep'), camRect(), fieldRows('prep'));
@@ -560,8 +560,6 @@ export async function createFieldView(host, options = {}) {
   // the official soft shadow sprite replaces the procedural one once loaded (may already be cached); asked again whenever
   // the manifest names another one (it arrived late, a cosmetic plugin changed it); none named any more: the procedural one
   let shadowUrl = null;
-  let offShadow = null;
-  setupCleanup.push(() => offShadow?.());
   const setShadow = (t) => {
     ctx.shadowTex = t;
     for (const v of views.values()) if (v.shadow && !v.destroyed) v.shadow.texture = t;
@@ -571,21 +569,15 @@ export async function createFieldView(host, options = {}) {
     const url = assets.ui ? assets.ui('battle/sprite_shadow') : null;
     if (url === shadowUrl) return;
     shadowUrl = url;
-    offShadow?.();
-    offShadow = null;
     if (!url) { setShadow(shadowTexture()); return; }
-    try {
-      const t = P.Texture.from(url);
-      const use = () => { if (!destroyed && shadowUrl === url) setShadow(t); };
-      // a cosmetic plugin's sprite that will not load falls back (the manifest changes: loadShadow again)
-      const failed = () => { if (!destroyed) assets.failed?.(url); };
-      if (t.baseTexture.valid) use();
-      else {
-        t.baseTexture.once('loaded', use);
-        t.baseTexture.once('error', failed);
-        offShadow = () => { t.baseTexture.off('loaded', use); t.baseTexture.off('error', failed); };
-      }
-    } catch { /* optional */ }
+    if (!assets.image) return;
+    // Loading through the shared image cache makes a missing optional sprite resolve to null.
+    assets.image(url).then((img) => {
+      if (destroyed || shadowUrl !== url) return;
+      setShadow(img ? P.Texture.from(img) : shadowTexture());
+    }).catch(() => {
+      if (!destroyed && shadowUrl === url) setShadow(shadowTexture());
+    });
   }
   loadShadow();
   ensureDamageFonts();
@@ -1161,7 +1153,7 @@ export async function createFieldView(host, options = {}) {
   function setPenList(list) {
     // 4v4 怪物阵营：pen 里站的是玩家自己摆的阵容，系统预览的敌人一律不显示
     if (MONSTER_PREP) { if (penViews.size) clearPen(); penSig = ''; penList = null; return; }
-    const sig = Array.isArray(list) && list.length ? penSignature(list) : '';
+    const sig = Array.isArray(list) && list.length ? penSignature(list) + JSON.stringify(list.map(e => [e?.sourceUid, e?.stats])) : '';
     if (sig === penSig) return;
     clearPen();
     penSig = sig;
@@ -1176,6 +1168,8 @@ export async function createFieldView(host, options = {}) {
       const rank = rec?.rank;
       const info = {
         id: 'e:' + f.key, kind: 'enemy', side: 'enemy', defId: f.enemyKey, enemyKey: f.enemyKey, preview: true, name: rec?.name || f.enemyKey,
+        ...(f.stats ? { stats: f.stats } : {}),
+        ...(Number.isInteger(f.sourceUid) ? { sourceUid: f.sourceUid } : {}),
         tier: f.boss || rank === 'BOSS' ? 3 : f.elite || rank === 'ELITE' ? 2 : 1, golden: false,
         spine: rec?.spine || f.enemyKey, avatar: rec?.iconId || rec?.avatar || f.enemyKey,
         x: f.x, y: f.y, facing: -1, maxHp: 1, boss: !!f.boss, motion: f.fly ? 'FLY' : undefined,
@@ -2110,13 +2104,15 @@ export async function createFieldView(host, options = {}) {
   // busiest frame 20–66% above that (16–48 units, intervals 2–6) and set the frame-time peaks of a crowded battle.
   let impSlot = 0;
   let vp = { width: s0.width, height: s0.height };   // viewport (CSS px) of this frame: unit culling
-  let culledCount = 0;
-  // Adaptive load level 0–3: a device that cannot hold the frame rate with the current work switches crowds to
-  // impostors earlier and animates small / far units at a lower rate (units.js); it steps back after a calm spell.
+  let culledCount = 0, visibleCount = 0, visibleSpines = 0;
+  // Adaptive load level 0–3. On high, the first step reduces cosmetic effects before slowing any more models.
   let loadLevel = 0, slowFor = 0, fastFor = 0;
+  function unitLoadLevel() {
+    return settings.quality === 'high' ? Math.max(0, loadLevel - 1) : loadLevel;
+  }
   function adaptLoad(dtRaw) {
     if (!(dtRaw > 0) || dtRaw > 0.25 || globalThis.document?.hidden) return;
-    const busy = views.size + penViews.size > 8;
+    const busy = visibleCount > 8;
     if (frameMs > 19.5 && busy) { slowFor += dtRaw; fastFor = 0; }
     else if (frameMs < 17.6) { fastFor += dtRaw; slowFor = 0; }
     if (slowFor > 1 && loadLevel < 3) { loadLevel++; slowFor = 0; fastFor = 0; impInterval = pickImpostorInterval(); }
@@ -2129,19 +2125,33 @@ export async function createFieldView(host, options = {}) {
   // tiled GPUs): kept only for a lone clipped skeleton at high quality; without them SpineActor hides the eyeball slots a
   // closed lid would cut (GitHub #177, spine.js _eyeMaskFallback)
   let clipAllowed = true;
-  function pickClipping() {
-    let n = 0;
-    for (const v of views.values()) if (v.actor && v.actor.clipped && v.alive !== false) n++;
-    return settings.quality === 'high' && n <= 1;
+  function sampleVisibleLoad() {
+    culledCount = 0;
+    visibleCount = 0;
+    visibleSpines = 0;
+    let clipped = 0;
+    for (const v of views.values()) {
+      if (v.culled) culledCount++;
+      else if (v.root?.visible !== false) {
+        visibleCount++;
+        if (v.actor && v.spineReady) visibleSpines++;
+        if (v.actor?.clipped && v.alive !== false) clipped++;
+      }
+    }
+    for (const v of penViews.values()) {
+      if (v.culled) culledCount++;
+      else if (!penHidden) visibleCount++;
+    }
+    clipAllowed = settings.quality === 'high' && clipped <= 1;
+    impInterval = pickImpostorInterval();
   }
   function pickImpostorInterval() {
-    let n = 0;
-    for (const v of views.values()) if (v.actor && v.spineReady) n++;
     const q = settings.quality;
-    const base = (q === 'low' ? 12 : q === 'medium' ? 26 : 44) / (1 + loadLevel);
-    if (n <= base) return 0;
-    // a struggling device (load level ≥ 2) may refresh a big crowd more rarely (10 Hz at worst)
-    return Math.min(loadLevel >= 2 ? 6 : 4, Math.max(2, Math.ceil(n / (base * 0.75))));
+    const level = unitLoadLevel();
+    const base = (q === 'low' ? 12 : q === 'medium' ? 26 : 44) / (1 + level);
+    if (visibleSpines <= base) return 0;
+    // A struggling device may refresh a visible crowd every sixth frame.
+    return Math.min(level >= 2 ? 6 : 4, Math.max(2, Math.ceil(visibleSpines / (base * 0.75))));
   }
   function frame() {
     if (destroyed) return;
@@ -2152,12 +2162,7 @@ export async function createFieldView(host, options = {}) {
     frameNo++;
     impSlot = 0;
     ofx.frameStats();
-    if (frameNo % 30 === 1) {
-      impInterval = pickImpostorInterval(); clipAllowed = pickClipping();
-      culledCount = 0;
-      for (const v of views.values()) if (v.culled) culledCount++;
-      for (const v of penViews.values()) if (v.culled) culledCount++;
-    }
+    if (frameNo % 30 === 1) sampleVisibleLoad();
     const dtRaw = (now - lastNow) / 1000;
     lastNow = now;
     // Optional studio clock: freeze animations and procedural effects with the simulation, including single steps.
@@ -2252,7 +2257,15 @@ export async function createFieldView(host, options = {}) {
     if (destroyed) return;
     const sz = size();
     const res = dpr();
-    if (app.renderer.resolution !== res) app.renderer.resolution = res;
+    if (app.renderer.resolution !== res) {
+      // Cached Spine frames use the canvas's DPR. Release their sprites before replacing the atlas pages.
+      for (const v of views.values()) v.releaseImpostor?.();
+      for (const v of penViews.values()) v.releaseImpostor();
+      leader?.view.releaseImpostor();
+      impostors.destroy();
+      app.renderer.resolution = res;
+      ctx.impostors = impostors = new ImpostorAtlas(app.renderer);
+    }
     app.renderer.resize(sz.width, sz.height);
     board3d?.resize(sz.width, sz.height, boardDpr());
     layoutBackdrop();
@@ -2440,7 +2453,11 @@ export async function createFieldView(host, options = {}) {
       }
       if (s.quality === 'high' || s.quality === 'medium' || s.quality === 'low') settings.quality = s.quality;
       if (typeof s.officialFx === 'string' && s.officialFx !== settings.officialFx) { settings.officialFx = s.officialFx; syncOfficialFx(); }
-      if (q !== settings.quality) { board3d?.setQuality?.(settings.quality); resize(); }
+      if (q !== settings.quality) {
+        sampleVisibleLoad();
+        board3d?.setQuality?.(settings.quality);
+        resize();
+      }
     },
     resize,
     /** Dev / settings: switch the board layer ('3d' loads three.js + the art when available; '2d' = atlas board). */
@@ -2461,7 +2478,6 @@ export async function createFieldView(host, options = {}) {
       try { offAssets?.(); } catch { /* ignore */ }
       globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
       removeInput();
-      offShadow?.();
       signal?.removeEventListener('abort', onAbort);
       app.ticker.remove(frame);
       app.ticker.remove(preRender);

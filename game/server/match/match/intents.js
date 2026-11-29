@@ -9,7 +9,7 @@ import { PHASE, ERR, EMOTES, EMOTE_COOLDOWN_MS, GEO } from '../../../shared/cons
 import { deriveSeed } from '../../sim/rng.js';
 import { OK, fail } from './common.js';
 import { onHumanEmote } from '../botEmotes.js';
-import { boostInvasionStats, scaleInvasionRound } from '../monsterBonuses.js';
+import { ASPD_MIN, ASPD_MAX } from '../../sim/constants.js';
 
 export class MatchIntents {
   _handle(ps, msg) {
@@ -118,15 +118,21 @@ export class MatchIntents {
     return OK;
   }
 
-  /** Invasion deploys the prepared stats through the same training and round scaling as its wave. */
+  /** Invasion inspection uses the same prepared attributes as the outgoing wave. */
   _inspectionStatsOf(ps) {
-    const units = this._unitStatsOf(ps);
-    if (!this.gd.config?.monsterOnly) return units;
-    const prepared = this._unitStatsCache.get(ps).battleStats;
-    return units.map((u) => {
-      const stats = scaleInvasionRound(boostInvasionStats(ps, prepared.get(u.uid)), this.round);
-      const maxHp = Math.round(stats.maxHp);
-      return { ...u, hp: maxHp, maxHp, atk: Math.round(stats.atk), def: Math.round(stats.def) };
+    if (!this.gd.config?.monsterOnly || !ps.alive) return this._unitStatsOf(ps);
+    const spawns = this._baseMonsterSpawns(this._monsterLineup(ps.seat));
+    const byUid = new Map(spawns.map(spawn => [spawn.uid, spawn.stats]));
+    const units = this._unitStatsCache?.get(ps)?.units ?? this._unitStatsOf(ps);
+    return units.map((unit) => {
+      const stats = byUid.get(unit.uid);
+      if (!stats) return unit;
+      const { maxHp, atk, def, res, interval, moveSpeed } = unitStatsEntry(unit, {
+        ...stats,
+        res: Math.min(100, Math.max(0, stats.res)),
+        aspd: Math.min(ASPD_MAX, Math.max(ASPD_MIN, stats.aspd)),
+      });
+      return { ...unit, hp: maxHp, maxHp, atk, def, res, interval, moveSpeed };
     });
   }
 

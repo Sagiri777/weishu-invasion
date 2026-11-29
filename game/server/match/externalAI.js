@@ -9,6 +9,8 @@ import { BOT_PREP_RESERVE_MS } from './match/prep.js';
 import { aiDigest } from './aiDigest.js';
 import { validNote, validPlan, validUsage } from './aiPlan.js';
 import { knowledgePack } from '../ai/knowledge.js';
+import { balanceForMatch } from '../../../bridge/balance-units.js';
+import { campEconomy } from '../../../bridge/balance-economy.js';
 import { previewOf } from './waves.js';
 import { randomUUID } from 'node:crypto';
 
@@ -40,7 +42,7 @@ export function carryPlan(plan) {
 export function aiObservation(m, ps, { id, kind, deadline, remaining }, results) {
   // Exactly the existing wire views: no PlayerState spread, data tables, RNG, seeds or other private views.
   const pub = m.publicView(), own = ps.privateView();
-  const pack = m.externalAI?.knowledge;
+  const pack = m.externalAI?.currentKnowledge?.() ?? m.externalAI?.knowledge;
   return clone({ v: AI_VERSION, id, public: pub, private: own,
     digest: aiDigest(m, ps, kind, pub, own, pack),
     ...(pack ? { knowledgeVersion: pack.version } : {}),
@@ -133,15 +135,30 @@ export class ExternalAI {
     this.late = new Map();
     this.background = new Set();
     this.seq = 0;
-    this.knowledge = this.config.knowledge ? knowledgePack(m.gd.raw, { language: this.config.language,
-      modeId: m.modeId, rules: m.rules, offers: m.offers, contentId: m.cs }) : null;
+    this.knowledge = null;
     this.hello = null;
     this.helloChild = null;
+    this.currentKnowledge();
     this.inflight = new Set();
     // late: prep requests that outlived their budget; lateSteered / lateCarried: their valid plans that steered the rest of
     // that prep's fallback / became the direction a later prep carries; superseded: still open at the seat's next prep
     this.metrics = { calls: 0, helloCalls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, usageReports: 0, latencyMs: 0, fallbacks: 0,
       late: 0, lateSteered: 0, lateCarried: 0, superseded: 0, bySeat: {} };
+  }
+
+  currentKnowledge() {
+    if (!this.config.knowledge) return null;
+    const m = this.m;
+    const settings = balanceForMatch(m);
+    const economy = campEconomy(m.gd.config, settings);
+    if (this._knowledgeEconomy !== economy) {
+      this._knowledgeEconomy = economy;
+      const pack = knowledgePack(m.gd.raw, { language: this.config.language, modeId: m.modeId,
+        rules: m.rules, offers: m.offers, contentId: m.cs, settings });
+      if (this.knowledge?.version !== pack.version) this.hello = null;
+      this.knowledge = pack;
+    }
+    return this.knowledge;
   }
 
   journalConfig() {
@@ -308,9 +325,10 @@ export class ExternalAI {
       if (!this.hello) {
         const hello = { v: AI_VERSION, type: 'hello', id: `hello-${observation.id}`, knowledge: this.knowledge };
         this.metrics.helloCalls++;
-        this.hello = this.send(hello, signal).then(reply => {
-          if (reply?.v !== AI_VERSION || reply.id !== hello.id || reply.type !== 'hello' || reply.knowledgeVersion !== this.knowledge.version) throw new Error('hello');
-        }).catch(() => { this.hello = null; throw new Error('hello'); });
+        const pending = this.send(hello, signal).then(reply => {
+          if (reply?.v !== AI_VERSION || reply.id !== hello.id || reply.type !== 'hello' || reply.knowledgeVersion !== hello.knowledge.version) throw new Error('hello');
+        }).catch(() => { if (this.hello === pending) this.hello = null; throw new Error('hello'); });
+        this.hello = pending;
       }
       await this.hello;
     }

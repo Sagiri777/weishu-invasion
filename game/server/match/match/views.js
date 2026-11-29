@@ -5,6 +5,7 @@
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
 import { itemProgress, equippedItemProgress } from '../itemProgress.js';
+import { balanceForMatch, unitBalanceForMatch } from '../../../../bridge/balance-units.js';
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { TEST_PUBLIC_LOG } from '../../../shared/testMode.js';
 import { boardOrder, pieceDir } from '../board.js';
@@ -81,8 +82,14 @@ export class MatchViews {
   }
 
   publicView() {
+    const balance = balanceForMatch(this);
+    const unitBalance = unitBalanceForMatch(this, balance);
     const v = {
       t: 'm.public',
+      ...(this.phase === PHASE.PREP || unitBalance || this.gd.invasionBondView ? { balanceRevision: balance.revision } : {}),
+      ...(this.gd.invasionBondView ? { invasionBondView: this.gd.invasionBondView, invasionBondRevision: this.gd.invasionBondRevision } : {}),
+      ...(this.gd.allianceBondView ? { allianceBondView: this.gd.allianceBondView } : {}),
+      ...(unitBalance ? { unitBalance } : {}),
       phase: this.phase,
       round: this.round,
       lastRound: this.gd.lastRound,
@@ -105,6 +112,9 @@ export class MatchViews {
       factions: this.factions.slice(),
       disabledBonds: [...new Set([...this.disabledBonds, ...this.staticInactiveBonds])].sort(),
       drawnDisabledBonds: this.disabledBonds.slice(),
+      ...(this.gd.config.monsterOnly === true ? { inactiveBonds: [...this.gd.battleInactiveBonds] } : {}),
+      ...(this.gd.config.monsterOnly && this.phase === PHASE.PREP
+        ? { invasionRoundScalingRevision: this._invasionRoundScaling().revision } : {}),
       bannedChess: this.bannedChess.slice(),
       ...(this.gd.regulationBondDraw ? { bondDraw: 'regulation' } : {}),
       ...(this.bondChoice ? { bondChoice: { groups: this.bondChoice.groups.map(g => g.slice()), picked: this.bondChoice.picked } } : {}),

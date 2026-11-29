@@ -2,11 +2,28 @@
 
 Part of [DESIGN.md](../DESIGN.md) (the index; section numbers are global).
 
-4v4 pairings are red attack seats on the left and their current blue defence seats on the right. Defender seats rotate each round and the arrow shows the actual blue-gate entries. The first avatar click opens the enlarged camp roster in preparation and combat. Clicking an avatar in the roster opens the player's formation during preparation, their paired battlefield during individual combat, or the shared field during joint combat. The upper strip shows the selected player's bonds in their camp's colours.
+4v4 后台为干员和怪物分别保存五次商店升级的基础费用、六阶招募价格及第 1 至 14 回合的基础金币。调价后，备战商店和冻结牌显示当前费用；已经累积的升级折扣继续抵扣。干员方每回合另领 2 金币阵营补贴，策略和结算奖励按各自条件发放。
+
+盟约说明按版本引用激活门槛、各档效果和可选策略的实际参数。已保存的自定义文字显示在两边的备战羁绊弹窗与大厅报告中。战斗及回放只锁定数值规则。
+
+4v4 管理后台按角色标识保存干员的一星满潜基础数值，按基础棋子标识保存怪物的一星数值。备战和商店读取当前设定，开战时锁定该回合。各版本按自己的原生精英／二星成长换算，模组与潜能保留其原有加减值，练度、羁绊和回合倍率随后结算。
+怪物的攻击半径、重量、所需阻挡数、嘲讽与两种元素抵抗取自该版本实际出场的敌人。敌情面板按各批次显示准备好的战斗数值。
+
+侵略方按席位统计已部署的不同物种。后台保存羁绊的激活门槛和效果数值后，备战阵容与出怪预览使用新配置。个人防守和后续联防使用该回合开战时的数值。
+
+Camp rooms start when each side has the same number of occupied seats, from one to four. Human and AI seats count
+toward the team size. Seated humans confirm readiness, with the shared host confirming by starting the match.
+The first round pairs occupied seats in seat order. Each later round rotates the opponents across those seats.
+
+4v4 pairings are red attack seats on the left and their current blue defence seats on the right. Defender seats rotate each round and the arrow shows the actual blue-gate entries. The first avatar click opens the enlarged camp roster in preparation and combat. Both camp tabs show each player’s current shop level below their name. Clicking an avatar in the roster opens the player's formation during preparation, their paired battlefield during individual combat, or the shared field during joint combat. The upper strip shows the selected player's bonds in their camp's colours.
 
 4v4 invasion earns one fund per player next round when a creature that entered a blue gate contributes to the round's final LP loss. That includes arriving summons and stacks with personal strategy rewards. In solo invasion the same settlement pays the player and charges the AI defence's life.
 
-4v4 invasion round scaling (2026-11-23). Preparation inspection and outgoing waves apply the per-round HP, ATK and DEF factors from `4v4/data/round_scaling.json` to each unit's prepared values. The updated workbook sets cumulative HP and ATK to 1.8× and 1.1× in round 1 and 8.8× and 2.1× in round 14. The DEF curve spans 0.8× to 2.1×. Joint combat carries over the already-scaled wave stats.
+4v4 invasion pregame previews show the Alliance battlefield selected for the match. The briefing, strategy and leader selection info, and DIY battlefield dialog use the same map. The 2D fallback comes from the same terrain as the 3D preview.
+
+4v4 invasion round scaling (2026-11-28). Preparation inspection and outgoing waves apply the per-round HP, ATK and DEF factors to each unit's prepared values. The workbook gives 2.1× HP and 1.5× ATK in round 1 and 9.6× HP and 2.1× ATK in round 14. The DEF curve spans 0.8× to 2.1×. Defaults are in the 4v4 root's `data/round_scaling.json`. The studio page `/studio/round-scaling.html` saves an override for the running server. A round captures the current settings when combat starts. Joint combat carries over the stats from that round's wave.
+
+The 特殊 covenant applies a multiplier of 2 or 2.6 to each member’s HP, ATK, DEF, RES, attack speed, movement speed and HP regeneration after round scaling. It activates with two or four distinct deployed species from the same seat. Preparation shows the resulting attributes, subject to the battle engine’s RES and attack speed caps.
 
 The invasion shop unlocks monster tiers 1–6 at the corresponding shop levels. Tiers 1–2 cost 2 funds, tiers 3–4 cost 3,
 and tiers 5–6 cost 4. Elite enemies unlock in round 5. Upgrades share their base piece's tier.
@@ -51,11 +68,14 @@ and all other covenant memberships remain unchanged.
 4v4 monster preparation (2026-11-17). Regulation overflow is listed by name in a preparation panel. Players can move or sell the listed units. Ready checks and automatic refill run on the server.
 
 
+4v4 draws determine recruitment stock. An invasion seat activates every bond whose deployed lineup meets its threshold.
+Originium Slug reinforcements apply at four or seven species even if the bond is greyed in recruitment.
+
 4v4 invasion leaders (2026-11-23). `shared/monsterLeaders.js` defines 17 invasion strategies and their older draft aliases. `server/match/invasionCommands.js` validates preparation orders. `server/match/invasionWave.js` applies orders and assigns each player's combat quotas to actual spawns. The resulting schedule drives the preparation preview and the defending battlefield. Pompeii adds one creature to each deployed Originium Slug unit alongside its star and covenant bonuses.
 
 4v4 fork (2026-11-16): OPS_MODE or monsterOnly disables Final Assault and Hidden Core. All 14 rounds use normal battlefields; settlement after round 14 ends the run, with elimination taking precedence. Boss ids and boss round markers are null in public views and leader previews are hidden. Standalone original modes keep their boss rules. Cross-camp victory arbitration is a separate pending feature.
 
-In 4v4, the preparation clock starts once both camps enter PREP. Its duration rises evenly from 40 seconds in round 1 to 110 in round 14, rounded to whole seconds. Players can ready early. At zero the server readies any remaining seats and starts combat.
+In 4v4, the preparation clock starts once both camps enter PREP. Its duration rises evenly from 45 seconds in round 1 to 180 in round 14, rounded to whole seconds. Players can ready early. At zero the server readies any remaining seats and starts combat.
 
 ## 6. Match & meta (server/match)
 

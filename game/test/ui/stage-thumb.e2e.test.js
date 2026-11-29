@@ -6,8 +6,8 @@
 // Headless Chrome is often a software GPU, which webgl2Available refuses unless ?board=3d
 // (the same allowSlow the match uses for an explicit 3D opt-in). Without that flag the preview
 // stays on the cell crop — that fallback is intended.
-// m01 is the desert board, m05 the Syracuse metro board. A stage with no scene group
-// (act3autochess_escaped_single) stays on the cells. Screenshots: test/e2e/out/stage-thumb-*.png.
+// m01 is the desert board, m05 the Syracuse metro board. Use the match's plain stage IDs in the invasion briefing.
+// The preview should select the Alliance arena for both the original scene and the cell layout.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const OUT = path.join(ROOT, 'test/e2e/out');
+const OUT = process.env.SP_E2E_OUT ? path.resolve(process.env.SP_E2E_OUT) : path.join(ROOT, 'test/e2e/out');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const ENABLED = process.env.SP_E2E === '1' && existsSync(CHROME);
 
@@ -32,7 +32,7 @@ describe('规程 briefing map is a 3D render of the stage', { skip: !ENABLED && 
     browser = await puppeteer.launch({
       executablePath: CHROME,
       headless: true,
-      args: ['--no-sandbox', '--no-first-run', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'],
+      args: ['--no-sandbox', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     });
     mkdirSync(OUT, { recursive: true });
   });
@@ -42,14 +42,14 @@ describe('规程 briefing map is a 3D render of the stage', { skip: !ENABLED && 
     await srv?.close();
   });
 
-  const url = (stage) => `${base}/dev/game-mock.html?shot=1&phase=INFO_CHECK&variant=solo&version=regulation&board=3d&stage=${stage}`;
+  const url = (stage, board) => `${base}/dev/game-mock.html?shot=1&phase=INFO_CHECK&variant=solo&version=regulation&board=${board}&stage=${stage}`;
 
-  async function open(stage, w, h) {
+  async function open(stage, w, h, board = '3d') {
     const page = await browser.newPage();
     await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
     const problems = [];
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-    await page.goto(url(stage), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.goto(url(stage, board), { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForSelector('[data-layout="regulation"] .reg-preview', { timeout: 20000 });
     return { page, problems };
   }
@@ -85,6 +85,7 @@ describe('规程 briefing map is a 3D render of the stage', { skip: !ENABLED && 
   for (const [stage, name] of [['act3autochess_m01', 'm01-desert'], ['act3autochess_m05', 'm05-metro']]) {
     test(`${name}: the preview becomes a non-uniform image`, { timeout: 180000 }, async () => {
       const { page, problems } = await open(stage, 1280, 720);
+      assert.equal(await page.$eval('.reg-stage', el => el.dataset.stage), `arena_${stage}`);
       const painted = await page.evaluate(() => ({
         layout: document.querySelector('[data-layout]')?.getAttribute('data-layout'),
         preview: document.querySelector('.reg-preview [data-preview]')?.getAttribute('data-preview'),
@@ -144,21 +145,18 @@ describe('规程 briefing map is a 3D render of the stage', { skip: !ENABLED && 
     await page.close();
   });
 
-  test('a stage with no scene group keeps the cell thumbnail', { timeout: 120000 }, async () => {
-    const { page, problems } = await open('act3autochess_escaped_single', 1280, 720);
-    await page.waitForSelector('[data-preview="cells"]', { timeout: 20000 });
-    await new Promise((r) => setTimeout(r, 1500));
-    const kind = await page.evaluate(() => ({
-      preview: document.querySelector('.reg-preview [data-preview]')?.getAttribute('data-preview'),
-      pending: document.querySelector('.reg-preview [data-pending]')?.getAttribute('data-pending') || '',
-      cells: document.querySelectorAll('.reg-preview .reg-map__cell').length,
-      render: document.querySelectorAll('[data-preview="render"]').length,
-    }));
-    assert.equal(kind.preview, 'cells');
-    assert.equal(kind.pending, '');
-    assert.equal(kind.render, 0);
-    assert.ok(kind.cells > 0);
-    await page.screenshot({ path: path.join(OUT, 'stage-thumb-no-scene.png') });
+  test('the 2D Alliance preview and its magnifier show the metro battle terrain', { timeout: 60000 }, async () => {
+    const { page, problems } = await open('act3autochess_m05', 844, 390, '2d');
+    const layout = selector => page.$eval(selector, el =>
+      [...el.querySelectorAll('[data-kind]')].map(cell => [cell.dataset.row, cell.dataset.col, cell.dataset.kind]));
+    const cells = await layout('.reg-preview [data-preview="cells"]');
+    assert.deepEqual(cells.filter(([, , kind]) => kind === 'gate'), [['12', '10', 'gate'], ['9', '10', 'gate']]);
+    assert.deepEqual(cells.filter(([, , kind]) => kind === 'goal'), [['9', '2', 'goal']]);
+    await page.click('.reg-preview__zoom');
+    await page.waitForSelector('.reg-mapdlg [data-preview="cells"]');
+    assert.deepEqual(await layout('.reg-mapdlg [data-preview="cells"]'), cells);
+    assert.match(await page.$eval('.reg-mapdlg__name', el => el.textContent), /战场#05/);
+    await page.screenshot({ path: path.join(OUT, 'stage-thumb-m05-2d.png') });
     assert.deepEqual(problems, []);
     await page.close();
   });

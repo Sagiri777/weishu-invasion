@@ -3,19 +3,24 @@
 // in data/assets.json and data/local-assets.json; none of them is installed (docs/research/07-assets.md
 // §7: the board is a 3D scene). The render is stageThumb.js (offscreen, after first paint). Cells use
 // ui/fallbackField.js fallbackTileClass.
-// [ASSUMED] the crop, that the magnifier opens a larger copy of the same picture, and that INFO_CHECK
-// frames every seat's own left board (not the boss-right half and not the 联防 partner half).
+// Pregame previews frame the selected battlefield's left side. In invasion, this is the Alliance arena.
+// [ASSUMED] the standard crop and that the magnifier opens a larger copy of the same picture.
 
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { html, Icon, Button, Modal } from './components.js';
 import { Img } from './gameComponents.js';
 import { fallbackTileClass } from './fallbackField.js';
 import { settingsStore } from './settingsStore.js';
+import { data } from '../data.js';
+import { GEO } from '../../../shared/constants.js';
 import { presetCamera } from '../render/projection.js';
+import { fieldStage } from '../render/app/view.js';
 import { webgl2Available } from '../render/board3d/load.js';
 import { t } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
+
+/** @typedef {{ r0: number, r1: number, c0: number, c1: number }} PreviewCrop */
 
 /**
  * The prep camera's frame (render/projection.js `prep` rect, also render/app.js camRect): bench row 7 through
@@ -80,7 +85,7 @@ export function stagePreviewKeys(stageId) {
 /**
  * One cell per coordinate of the crop, even when a row string is short.
  * @param {any} stage stages.json record
- * @param {{ r0: number, r1: number, c0: number, c1: number }} [crop]
+ * @param {PreviewCrop} [crop]
  * @returns {{ row: number, col: number, kind: string, special: string|null }[]}
  */
 export function stagePreviewCells(stage, crop = STAGE_PREVIEW_CROP) {
@@ -112,7 +117,7 @@ function localPath(groups, group, name) {
  * The local-art manifest lists this stage's official scene (scene.json + scene.bin).
  * Sync, so the briefing can decide without fetching. Missing either file → the cell thumbnail.
  * @param {Record<string, any>|null|undefined} groups data/local-assets.json `groups`
- * @param {string} stageId
+ * @param {string|null|undefined} stageId
  */
 export function stageSceneListed(groups, stageId) {
   const id = String(stageId || '');
@@ -204,7 +209,7 @@ function previewQuality() {
  * Official picture if a manifest already lists one, otherwise a 3D render when the caller already knows
  * WebGL2 is up (`env.webgl2 === true`, or a probe that has already run), otherwise the cell drawing.
  * The probe is not run here: the briefing's first paint must not open a GL context.
- * @param {{ ui?: Record<string, string>|null, localGroups?: Record<string, any>|null }} src
+ * @param {{ ui?: Record<string, string>|null, localGroups?: Record<string, any>|null, sceneId?: string|null }} src
  * @param {string} stageId
  * @param {{ webgl2?: boolean|null, renderer?: string, board?: string|null, render?: string|null, allowSlow?: boolean }} [env]
  * @returns {{ kind: 'picture', url: string, key: string }
@@ -236,10 +241,25 @@ export function stagePreviewChoice(src, stageId, env) {
   const renderer = stagePreviewRenderer(env);
   const allowSlow = renderer === '3d' || env?.allowSlow === true;
   const gl = env && typeof env.webgl2 === 'boolean' ? env.webgl2 : stagePreviewGlCached(allowSlow);
-  if (id && renderer !== '2d' && renderer !== 'fallback' && gl === true && stageSceneListed(groups, id)) {
-    return { kind: 'render', stageId: id, key: `scene/${id}` };
+  const sceneId = src?.sceneId === undefined ? id : src.sceneId;
+  if (id && renderer !== '2d' && renderer !== 'fallback' && gl === true && stageSceneListed(groups, sceneId)) {
+    return { kind: 'render', stageId: id, key: `scene/${sceneId}` };
   }
   return { kind: 'cells', assumed: true };
+}
+
+/** The match's stage and art, shared by the pregame screens. */
+export function matchStagePreviewProps(pub, gd, seat = null) {
+  const stageId = pub?.stageId || '';
+  const stage = fieldStage(gd, { stageId, prep: !gd.config?.monsterOnly }) || null;
+  const localGroups = data.get('local')?.groups || null;
+  const choice = stagePreviewChoice({ ui: gd.m?.ui, localGroups, sceneId: stage?.sceneId }, stageId);
+  const stages = gd.config?.modes?.[pub?.modeId]?.stages;
+  const poolN = Array.isArray(stages) ? stages.length : 0;
+  const pool = poolN > 1 ? t('战场随机（共{poolN}张）', { poolN }) : poolN === 1 ? t('战场固定') : '';
+  // A stage without a separate arena still uses the bounds of its own grid.
+  const crop = gd.config?.monsterOnly && stage?.sceneId === null ? GEO.NORMAL_RECT : undefined;
+  return { stage, choice, name: stage?.name || stageId || '—', pool, stageId, localGroups, seat, crop };
 }
 
 function cellClass(cell) {
@@ -248,10 +268,12 @@ function cellClass(cell) {
   return cx('reg-map__cell', `ff-tile--${cell.kind}`, extra);
 }
 
-function cellsView(cells, cols, cls, pending) {
+function cellsView(cells, crop, cls, pending) {
+  const cols = crop.c1 - crop.c0 + 1;
+  const rows = crop.r1 - crop.r0 + 1;
   return html`<div class=${cx('reg-map', cls)} data-preview="cells" data-assumed="true"
     data-pending=${pending ? 'render' : undefined}
-    style=${`grid-template-columns:repeat(${cols},minmax(0,1fr))`}>
+    style=${`grid-template-columns:repeat(${cols},minmax(0,1fr));grid-template-rows:repeat(${rows},minmax(0,1fr));aspect-ratio:${cols}/${rows}`}>
     ${cells.map((c) => html`<i key=${`${c.row}-${c.col}`} class=${cellClass(c)} data-kind=${c.kind} data-row=${c.row} data-col=${c.col} data-special=${c.special || undefined}></i>`)}
   </div>`;
 }
@@ -261,24 +283,23 @@ function cellsView(cells, cols, cls, pending) {
  * A render shows `shot.url` once stageThumb.js has one, and the cells until then (or when it fails).
  * Hookless: the briefing test calls this.
  * @param {{ stage: any, choice: ReturnType<typeof stagePreviewChoice>, class?: string,
- *   shot?: { url: string, renderMs?: number|null }|false|null }} props
+ *   crop?: PreviewCrop, shot?: { url: string, renderMs?: number|null }|false|null }} props
  */
-export function StageMap({ stage, choice, class: cls, shot }) {
-  const cells = stagePreviewCells(stage);
-  const cols = STAGE_PREVIEW_CROP.c1 - STAGE_PREVIEW_CROP.c0 + 1;
+export function StageMap({ stage, choice, class: cls, shot, crop = STAGE_PREVIEW_CROP }) {
+  const cells = stagePreviewCells(stage, crop);
   if (choice?.kind === 'picture' && choice.url) {
     return html`<div class=${cx('reg-map', 'reg-map--pic', cls)} data-preview="picture" data-key=${choice.key}>
-      <${Img} src=${choice.url} class="reg-map__img" alt="" fallback=${cellsView(cells, cols)} />
+      <${Img} src=${choice.url} class="reg-map__img" alt="" fallback=${cellsView(cells, crop)} />
     </div>`;
   }
   if (choice?.kind === 'render' && shot && shot.url) {
     const ms = Number.isFinite(shot.renderMs) ? String(Math.round(shot.renderMs)) : undefined;
     return html`<div class=${cx('reg-map', 'reg-map--pic', 'reg-map--render', cls)} data-preview="render" data-key=${choice.key}
       data-render-ms=${ms}>
-      <${Img} src=${shot.url} class="reg-map__img" alt="" fallback=${cellsView(cells, cols)} />
+      <${Img} src=${shot.url} class="reg-map__img" alt="" fallback=${cellsView(cells, crop)} />
     </div>`;
   }
-  return cellsView(cells, cols, cls, choice?.kind === 'render' && shot == null);
+  return cellsView(cells, crop, cls, choice?.kind === 'render' && shot == null);
 }
 
 /**
@@ -287,9 +308,10 @@ export function StageMap({ stage, choice, class: cls, shot }) {
  * [ASSUMED] one cached bitmap is enough: another BoardScene would be a second context past the budget.
  * The 3D load starts after first paint (requestAnimationFrame), and only for a 规程 stage whose scene is listed.
  * @param {{ stage: any, choice: ReturnType<typeof stagePreviewChoice>, name?: string, pool?: string,
- *   stageId?: string, localGroups?: Record<string, any>|null, seat?: number|null }} props
+ *   stageId?: string, localGroups?: Record<string, any>|null, seat?: number|null, crop?: PreviewCrop,
+ *   dialogOnly?: boolean, onClose?: () => void }} props
  */
-export function StagePreview({ stage, choice, name, pool, stageId, localGroups, seat }) {
+export function StagePreview({ stage, choice, name, pool, stageId, localGroups, seat, crop, dialogOnly = false, onClose }) {
   const [open, setOpen] = useState(false);
   const [glOk, setGlOk] = useState(() => {
     const renderer = stagePreviewRenderer();
@@ -303,12 +325,13 @@ export function StagePreview({ stage, choice, name, pool, stageId, localGroups, 
   stageRef.current = stage;
   seatRef.current = seat;
   const id = String(stage?.id || stageId || choice?.stageId || '');
-  const listed = stageSceneListed(localGroups, id);
+  const sceneId = stage?.sceneId === undefined ? id : stage.sceneId;
+  const listed = stageSceneListed(localGroups, sceneId);
   const rendererNow = stagePreviewRenderer();
   const blocked = rendererNow === '2d' || rendererNow === 'fallback';
   const showRender = choice?.kind !== 'picture' && !blocked && glOk === true && listed && !!id;
   const effective = choice?.kind === 'picture' ? choice
-    : showRender ? { kind: 'render', stageId: id, key: `scene/${id}` }
+    : showRender ? { kind: 'render', stageId: id, key: `scene/${sceneId}` }
     : (choice?.kind === 'cells' ? choice : { kind: 'cells', assumed: true });
 
   useEffect(() => {
@@ -347,21 +370,24 @@ export function StagePreview({ stage, choice, name, pool, stageId, localGroups, 
       cancel = () => clearTimeout(handle);
     }
     return () => { dead = true; cancel(); };
-  }, [id, listed, choice?.kind]);
+  }, [id, sceneId, listed, choice?.kind]);
 
   const label = t('查看战场「{name}」', { name: name || '—' });
-  const mapShot = effective?.kind === 'render' ? shot : undefined;
+  const mapShot = effective.kind === 'render' && shotId.current === id ? shot : undefined;
+  const close = dialogOnly ? onClose : () => setOpen(false);
+  const dialog = html`<${Modal} open=${dialogOnly || open} onClose=${close} class="reg-mapdlg" title=${t('本局战场')} micro="BATTLEFIELD"
+    actions=${html`<${Button} variant="secondary" icon="close" onClick=${close}>${t('关闭')}<//>`}>
+    <p class="reg-mapdlg__name"><b>${name || '—'}</b>${pool ? html`<span>${pool}</span>` : null}</p>
+    <${StageMap} stage=${stage} choice=${effective} shot=${mapShot} crop=${crop} class="reg-map--lg" />
+  <//>`;
+  if (dialogOnly) return dialog;
   return html`<div class="reg-stage" data-stage=${id || undefined}>
     <div class="reg-preview">
-      <${StageMap} stage=${stage} choice=${effective} shot=${mapShot} />
-      <button type="button" class="reg-preview__zoom" aria-label=${label} onClick=${() => setOpen(true)}>
+      <${StageMap} stage=${stage} choice=${effective} shot=${mapShot} crop=${crop} />
+      <button type="button" class="reg-preview__zoom" aria-label=${label} aria-haspopup="dialog" onClick=${() => setOpen(true)}>
         <${Icon} name="search" />
       </button>
     </div>
-    <${Modal} open=${open} onClose=${() => setOpen(false)} class="reg-mapdlg" title=${t('本局战场')} micro="BATTLEFIELD"
-      actions=${html`<${Button} variant="secondary" icon="close" onClick=${() => setOpen(false)}>${t('关闭')}<//>`}>
-      <p class="reg-mapdlg__name"><b>${name || '—'}</b>${pool ? html`<span>${pool}</span>` : null}</p>
-      <${StageMap} stage=${stage} choice=${effective} shot=${mapShot} class="reg-map--lg" />
-    <//>
+    ${dialog}
   </div>`;
 }

@@ -2,6 +2,8 @@ import { areaSelectable, tileKeyOf } from '../targeting.js';
 import { COLS } from '../constants.js';
 import { isHpLoss } from '../attack.js';
 import { spawnChildren } from '../content/enemies/helpers.js';
+import { invasionBondValue as value, invasionBondFraction as fraction } from './invasionBondValues.js';
+import { drawInvasionZone } from './invasionEffects.js';
 
 const YAN = 'mon_main_yan';
 const SEABORN = 'mon_main_seaborn';
@@ -14,7 +16,6 @@ const PHANTASM = 'mon_main_phantasm';
 const INFECTION = 'mon_main_infection';
 const ABYSS = 'mon_main_abyss';
 
-const SEABORN_NEURAL = 0.10;
 const SEABORN_SPLIT = 'seabornSplit';
 const DRONE_SHIELD = 'invasionBond:droneShield';
 const WITCHKING_VARIATION = 'invasionBond:witchkingVariation';
@@ -33,7 +34,6 @@ const memberSpecies = enemy => enemy?.invasionBonds?.species;
 const onField = unit => unit?.alive && unit.hp > 0 && unit.deployed && !unit.hidden;
 const defender = unit => unit?.side === 'ally' && unit.kind !== 'device';
 const unitKey = (battle, unit) => JSON.stringify([unit.ownerId, unit.uid ?? ['runtime', battle.fieldId ?? battle.kind, unit.id]]);
-const numberAt = (tier, low, high) => tier === 2 ? high : low;
 const elapsed = (now, due) => now + EPSILON >= due;
 
 function inRadius(unit, x, y, radius) {
@@ -59,20 +59,22 @@ function updateFormation(battle, api, formation) {
       const counterpart = melee ? 'RANGED' : 'MELEE';
       const paired = onField(enemy) && (melee || enemy.def.applyWay === 'RANGED')
         && members.some(other => other !== enemy && onField(other) && api.sameSeat(enemy, other)
-          && api.tier(other, REUNION) && other.def.applyWay === counterpart && inRadius(other, enemy.x, enemy.y, 2));
-      const bonus = paired ? numberAt(reunion, 0.12, 0.2) : 0;
+          && api.tier(other, REUNION) && other.def.applyWay === counterpart
+          && inRadius(other, enemy.x, enemy.y, value(enemy, REUNION, 'radius')));
+      const bonus = paired ? fraction(enemy, REUNION, melee ? 'reductionPct' : 'attackPct') : 0;
       formationBuff(battle, enemy, 'invasionBond:reunion', bonus, melee ? { dmgTakenMul: 1 - bonus } : { atkPct: bonus });
     }
     if (abyss) {
       const species = new Set();
-      if (onField(enemy)) for (const other of formation) {
+      const limit = value(enemy, ABYSS, 'speciesLimit');
+      if (limit && onField(enemy)) for (const other of formation) {
         const id = memberSpecies(other);
         if (!id || id === memberSpecies(enemy) || !onField(other) || !api.sameSeat(enemy, other)
-          || !api.tier(other, ABYSS) || !inRadius(other, enemy.x, enemy.y, 1)) continue;
+          || !api.tier(other, ABYSS) || !inRadius(other, enemy.x, enemy.y, value(enemy, ABYSS, 'radius'))) continue;
         species.add(id);
-        if (species.size >= 2) break;
+        if (species.size >= limit) break;
       }
-      const bonus = species.size * numberAt(abyss, 0.12, 0.2);
+      const bonus = species.size * fraction(enemy, ABYSS, 'defensePct');
       formationBuff(battle, enemy, 'invasionBond:abyss', bonus, { defPct: bonus });
     }
   }
@@ -81,16 +83,16 @@ function updateFormation(battle, api, formation) {
 function birthArtifact(battle, api, enemy, parent, offspringKind) {
   const tier = api.tier(parent, YAN);
   if (offspringKind !== 'death' || !tier || !DEATH_ARTIFACTS.has(nativeKind(enemy))) return;
-  if (!api.take(parent, YAN, numberAt(tier, 6, 10))) return;
+  if (!api.take(parent, YAN, value(parent, YAN, 'artifactLimit'))) return;
   battle.addBuff(enemy, {
-    key: 'invasionBond:yanArtifact', duration: numberAt(tier, 6, 8), visible: true,
-    mods: { moveMul: numberAt(tier, 1.3, 1.45) },
+    key: 'invasionBond:yanArtifact', duration: value(parent, YAN, 'moveSeconds'), visible: true,
+    mods: { moveMul: 1 + fraction(parent, YAN, 'movePct') },
   });
-  for (const other of battle.enemiesInRadius(enemy.x, enemy.y, 2, true)) {
+  for (const other of battle.enemiesInRadius(enemy.x, enemy.y, value(parent, YAN, 'radius'), true)) {
     if (other === enemy || other.invasionBonds?.offspring || !onField(other) || !api.sameSeat(parent, other) || !api.tier(other, YAN)) continue;
     battle.addBuff(other, {
-      key: 'invasionBond:yanDamage', duration: numberAt(tier, 4, 6), visible: true,
-      mods: { dmgDealtMul: numberAt(tier, 1.15, 1.25) },
+      key: 'invasionBond:yanDamage', duration: value(parent, YAN, 'damageSeconds'), visible: true,
+      mods: { dmgDealtMul: 1 + fraction(parent, YAN, 'damagePct') },
     });
   }
 }
@@ -98,15 +100,15 @@ function birthArtifact(battle, api, enemy, parent, offspringKind) {
 function markCourtTarget(battle, api, source, target) {
   if (!api.tier(source, COURT) || !api.take(source, COURT + ':' + unitKey(battle, target))) return;
   if (!onField(target)) return;
-  battle.addBuff(target, { key: COURT + ':' + api.seat(source), duration: 5, source, visible: true });
+  battle.addBuff(target, { key: COURT + ':' + api.seat(source), duration: value(source, COURT, 'markSeconds'), source, visible: true });
 }
 
 function applyDroneShield(battle, api, enemy) {
   const tier = api.tier(enemy, DRONE);
   const gate = enemy.invasionBonds?.gate;
-  if (!tier || (gate !== 'upper' && gate !== 'lower') || !api.take(enemy, DRONE + ':' + gate)) return;
+  if (!tier || (gate !== 'upper' && gate !== 'lower') || !api.take(enemy, DRONE + ':' + gate, value(enemy, DRONE, 'gateLimit'))) return;
   battle.addBuff(enemy, {
-    key: DRONE_SHIELD, duration: 6, shield: enemy.s.maxHp * numberAt(tier, 0.2, 0.35), visible: true,
+    key: DRONE_SHIELD, duration: value(enemy, DRONE, 'shieldSeconds'), shield: enemy.s.maxHp * fraction(enemy, DRONE, 'shieldPct'), visible: true,
   });
   battle.fx('shield', { x: enemy.x, y: enemy.y, id: enemy.id });
 }
@@ -149,11 +151,11 @@ function applyVariation(battle, enemy, variation) {
   });
 }
 
-// [ASSUMED] The drum record names an alternate attack without a range value. Use a 1.5-tile range for the variation.
+// [ASSUMED] The drum record names an alternate attack without a range value; the default is 1.5 tiles.
 function extendDrumRange(enemy) {
   const radius = enemy.base.rangeRadius;
   const melee = enemy.profile.melee;
-  enemy.base.rangeRadius = Math.max(radius, 1.5);
+  enemy.base.rangeRadius = Math.max(radius, value(enemy, WITCHKING, 'drumRange'));
   enemy.profile.melee = false;
   return () => {
     enemy.base.rangeRadius = radius;
@@ -183,15 +185,17 @@ function startVariation(battle, api, enemy, music) {
   }
   const timeline = { active: null };
   music.set(seat, timeline);
+  const limit = value(enemy, WITCHKING, 'variationLimit');
   const play = () => {
     const musicians = battle.enemies.filter(other =>
       onField(other) && api.sameSeat(enemy, other) && api.tier(other, WITCHKING));
-    if (musicians.length === 0 || !api.take(enemy, WITCHKING, tier)) return;
-    timeline.active = { until: battle.time + numberAt(tier, 5, 7), stunned: new Set() };
+    if (musicians.length === 0 || !api.take(enemy, WITCHKING, limit)) return;
+    timeline.active = { until: battle.time + value(enemy, WITCHKING, 'variationSeconds'), stunned: new Set() };
     for (const musician of musicians) applyVariation(battle, musician, timeline.active);
   };
-  battle.after(4, play);
-  if (tier === 2) battle.after(16, play);
+  const start = value(enemy, WITCHKING, 'firstDelay');
+  const interval = value(enemy, WITCHKING, 'repeatDelay');
+  for (let i = 0; i < limit; i++) battle.after(start + i * interval, play);
 }
 
 function tileDistance(a, b) {
@@ -211,10 +215,11 @@ function addDecayGauge(battle, api, zones, source, target, dmg) {
       ? inRadius(source, zone.x, zone.y, zone.radius)
       : zone.kind === 'originiumPollution' && tile === zone.y * COLS + zone.x));
   const constructNearby = !polluted && battle.enemies.some(other => other !== source && onField(other)
-    && DECAY_CONSTRUCTS.has(nativeKind(other)) && api.sameSeat(source, other) && tileDistance(tile, tileKeyOf(other)) <= 1);
+    && DECAY_CONSTRUCTS.has(nativeKind(other)) && api.sameSeat(source, other)
+    && tileDistance(tile, tileKeyOf(other)) <= value(source, DECAY, 'radius'));
   if (polluted || constructNearby) {
     battle.dealElementDamage({
-      source, target, element: 'necrosis', amount: source.s.atk * numberAt(tier, 0.12, 0.22),
+      source, target, element: 'necrosis', amount: source.s.atk * fraction(source, DECAY, 'decayPct'),
       tags: ['invasionBond', 'invasionDecay'],
     });
   }
@@ -246,9 +251,9 @@ function addPhantasmDamage(battle, api, zones, cooldowns, source, target, dmg) {
     && zones.some(zone => zone.kind === 'poison' && !elapsed(battle.time, zone.until) && qualifies(zone.source)
       && inRadius(target, zone.x, zone.y, zone.radius));
   if (!debuffed && !inCloud) return;
-  cooldowns.set(key, battle.time + 6);
+  cooldowns.set(key, battle.time + value(source, PHANTASM, 'cooldown'));
   battle.dealDamage({
-    source, target, amount: source.s.atk * numberAt(tier, 0.25, 0.45), type: 'arts', attackType: 'ADDITION',
+    source, target, amount: source.s.atk * fraction(source, PHANTASM, 'damagePct'), type: 'arts', attackType: 'ADDITION',
     tags: ['invasionBond', 'invasionPhantasm'],
   });
 }
@@ -260,13 +265,11 @@ function dropInfection(battle, api, infection, enemy) {
   const row = Math.floor(tile / COLS);
   const col = tile % COLS;
   if (!battle.grid.inRect(row, col)) return;
-  const zone = { tile, until: battle.time + 4, source: enemy, damage: enemy.s.atk * numberAt(tier, 0.12, 0.22) };
+  const duration = value(enemy, INFECTION, 'duration');
+  const radius = value(enemy, INFECTION, 'radius');
+  const zone = { tile, radius, until: battle.time + duration, source: enemy, damage: enemy.s.atk * fraction(enemy, INFECTION, 'damagePct') };
   infection.zones.push(zone);
-  for (const [dy, dx] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
-    const y = row + dy;
-    const x = col + dx;
-    if (battle.grid.inRect(y, x)) battle.fx('zone', { x, y, r: 0.5, dur: 4, kind: 'invasionInfection' });
-  }
+  drawInvasionZone(battle, row, col, radius, 0.5, duration, 'invasionInfection');
   // A single pulse clock makes overlapping zones compete once per second even if their deaths were staggered.
   infection.pulse ??= battle.every(1, () => {
     infection.zones = infection.zones.filter(area => battle.time <= area.until + EPSILON);
@@ -275,7 +278,7 @@ function dropInfection(battle, api, infection, enemy) {
       const targetTile = tileKeyOf(target);
       let strongest = null;
       for (const area of infection.zones) {
-        if (tileDistance(targetTile, area.tile) <= 1 && (!strongest || area.damage > strongest.damage)) strongest = area;
+        if (tileDistance(targetTile, area.tile) <= area.radius && (!strongest || area.damage > strongest.damage)) strongest = area;
       }
       if (!strongest) continue;
       battle.dealDamage({
@@ -314,14 +317,15 @@ export function installInvasionMainBonds(battle, api) {
     dropInfection(battle, api, infection, unit);
     if (api.tier(unit, SEABORN) !== 2 || unit.invasionBonds.offspringKind === SEABORN_SPLIT) return;
     const childKey = unit.motion === 'FLY' ? 'enemy_1435_dsflys' : 'enemy_1433_dsbasi';
-    spawnChildren(battle, unit, childKey, 1, { countInTotal: true, offspringKind: SEABORN_SPLIT });
+    const count = value(unit, SEABORN, 'splitCount');
+    if (count) spawnChildren(battle, unit, childKey, count, { countInTotal: true, offspringKind: SEABORN_SPLIT });
   });
   battle.on('damageOutput', ctx => {
     const { source, credit, target, dmg } = ctx;
     if (!defender(target) || (dmg.type !== 'phys' && dmg.type !== 'arts')) return;
     const attacker = source ?? credit;
     const tier = api.tier(attacker, COURT);
-    if (tier && target.findBuff(COURT + ':' + api.seat(attacker))) ctx.amount *= numberAt(tier, 1.12, 1.22);
+    if (tier && target.findBuff(COURT + ':' + api.seat(attacker))) ctx.amount *= 1 + fraction(attacker, COURT, 'damagePct');
   });
   battle.on('damageApplied', ({ source, credit, target, dmg }) => {
     if (!defender(target)) return;
@@ -330,7 +334,7 @@ export function installInvasionMainBonds(battle, api) {
     if (!onField(target)) return;
     if (api.tier(attacker, SEABORN) && !dmg.tags.includes('burst') && !dmg.tags.includes('invasionBond')) {
       battle.dealElementDamage({
-        source, credit, target, element: 'neural', amount: attacker.s.atk * SEABORN_NEURAL,
+        source, credit, target, element: 'neural', amount: attacker.s.atk * fraction(attacker, SEABORN, 'neuralPct'),
         ignoreSelect: dmg.ignoreSelect, ignoreSleep: dmg.ignoreSleep, tags: ['invasionBond', 'invasionSeaborn'],
       });
     }
@@ -344,7 +348,7 @@ export function installInvasionMainBonds(battle, api) {
     const { source, credit, target, element } = ctx;
     if (element !== 'neural' || !defender(target)) return;
     const tier = api.tier(source ?? credit, SEABORN);
-    if (tier) ctx.neuralMultiplier *= numberAt(tier, 1.2, 1.5);
+    if (tier) ctx.neuralMultiplier *= 1 + fraction(source ?? credit, SEABORN, 'burstPct');
   });
   battle.on('enemyTargetOrder', ({ attacker, candidates }) => prioritizeShieldedDrones(battle, api, attacker, candidates));
   battle.on('enemyZoneSpawn', zone => {

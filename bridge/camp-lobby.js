@@ -16,15 +16,20 @@ function seats(room) {
   } : null) ?? EMPTY_TEAM;
 }
 
-function ready(group) {
-  return !group.duel && CAMPS.every(camp => {
+function readySeats(group) {
+  if (group.duel) return null;
+  const roster = {};
+  for (const camp of CAMPS) {
     const room = group.rooms[camp];
-    return room && !room.match && !room.versionVote && room.seats.every(seat =>
-      seat && !seat.left && (seat.isBot || (seat.connected &&
+    if (!room || room.match || room.versionVote) return null;
+    const occupied = room.seats.filter(seat => seat && !seat.left);
+    if (!occupied.length || !occupied.every(seat => seat.isBot || (seat.connected &&
         (seat.ready || (camp === group.hostCamp && seat.playerId === room.hostId)) &&
         (!room.needsContent || seat.content === 'ready') &&
-        (!room.content?.trusted || seat.consentCs === room.content.cs))));
-  });
+        (!room.content?.trusted || seat.consentCs === room.content.cs)))) return null;
+    roster[camp] = occupied.map(seat => seat.seat);
+  }
+  return roster.ops.length === roster.monster.length ? roster : null;
 }
 
 function closeDuel(group) {
@@ -70,7 +75,7 @@ export function connectCampLobbies(ops, monster) {
           camp,
           hostCamp: group.hostCamp,
           hostId: group.rooms[group.hostCamp]?.hostId ?? null,
-          ready: ready(group),
+          ready: readySeats(group) !== null,
           teams: { ops: seats(group.rooms.ops), monster: seats(group.rooms.monster) },
         });
       },
@@ -122,7 +127,8 @@ export function connectCampLobbies(ops, monster) {
       start(room, session, errors) {
         const group = room.campGroup;
         if (camp !== group.hostCamp) return { error: errors.NOT_HOST };
-        if (!ready(group)) return { error: errors.NOT_READY };
+        const roster = readySeats(group);
+        if (!roster) return { error: errors.NOT_READY };
         const other = group.rooms[rival];
         const otherHost = peer.registry.byId(other.hostId);
         if (other.activeHumans().length) {
@@ -130,7 +136,7 @@ export function connectCampLobbies(ops, monster) {
           const validation = peer.validateStart(other, otherHost);
           if (!validation.ok) return validation;
         }
-        const duel = createDuel();
+        const duel = createDuel(roster);
         group.duel = duel;
         const local = lobbies[camp];
         const first = local.startMatch(room, session.limitKey || null, duel, true);

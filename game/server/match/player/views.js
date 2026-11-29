@@ -14,6 +14,8 @@ import { commandView, commandDraftView } from '../bandCommands.js';
 import { invasionCommandView } from '../invasionCommands.js';
 import { applyInvasionOrders } from '../invasionWave.js';
 
+import { syncMatchEconomy } from '../../../../bridge/balance-economy.js';
+
 export class PlayerViews {
   /**
    * The appearance a summon wears (docs/SKINS.md): the outfit of the operator that owns it. A token record has no
@@ -87,6 +89,7 @@ export class PlayerViews {
   }
 
   privateView() {
+    syncMatchEconomy(this.m);
     const slots = this.shop.slots.map((s) => (s ? { kind: s.kind, id: s.id, price: this.priceOf(s), basePrice: s.basePrice, sold: !!s.sold, frozen: !!s.frozen } : null));
     const offer = this.offers[0] || null;
     const free = this.shop.freeRefreshes > 0;

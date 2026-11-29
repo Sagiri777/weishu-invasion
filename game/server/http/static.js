@@ -362,6 +362,10 @@ export function createStaticHandler({ publicDir, dataDir, sharedDir, simDir = pa
         // so browsers don't log an error on every page load. Clients treat empty groups as "no local art".
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-cache', 'Content-Length': EMPTY_LOCAL_ART.length });
         res.end(req.method === 'HEAD' ? undefined : EMPTY_LOCAL_ART);
+      } else if (e?.code === 'ENOENT' && decoded === '/fonts/fonts.css') {
+        // Assetless installs use system fonts. The same URL serves the real stylesheet once installed.
+        res.writeHead(200, { 'Content-Type': MIME['.css'], 'Cache-Control': 'no-cache', 'Content-Length': 0 });
+        res.end();
       } else if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR' || e.code === 'EISDIR' || e.code === 'ENAMETOOLONG')) {
         sendError(req, res, 404, '页面不存在 · Not found', decoded.length <= 200 ? decoded : '');
       } else if (e && (e.code === 'EACCES' || e.code === 'EPERM')) {

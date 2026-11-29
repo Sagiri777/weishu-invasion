@@ -614,8 +614,14 @@
 .duel-roster__face { width: max(.72rem, 36px); flex: none; }
 .duel-roster__search { position: absolute; right: 0; bottom: 0; display: grid; padding: 2px; color: #fff; background: #121716e8; }
 .duel-roster__search .icon { width: max(.15rem, 11px); height: max(.15rem, 11px); }
-.duel-roster__name { overflow: hidden; text-overflow: ellipsis; color: #edf0eb; font-size: max(.18rem, 12px); font-weight: 600; }
-.duel-roster__name small { display: block; margin-top: .035rem; color: var(--duel-accent); font-size: .8em; }
+.duel-roster__identity { display: grid; gap: .035rem; min-width: 0; }
+.duel-roster__name {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #edf0eb; font-size: max(.18rem, 12px); font-weight: 600;
+}
+.duel-roster__level, .duel-roster__self { font-size: max(.13rem, 11px); overflow-wrap: anywhere; }
+.duel-roster__level { color: #bcc8c1; }
+.duel-roster__level b, .duel-roster__self { color: var(--duel-accent); }
 .duel-roster__bonds, .duel-roster__units { display: flex; flex-wrap: wrap; align-items: center; gap: .055rem; min-width: 0; }
 .duel-roster__bond {
   display: inline-flex; align-items: center; gap: .04rem; color: #e8ece6; font-size: max(.12rem, 10px);

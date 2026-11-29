@@ -41,6 +41,7 @@
 
 import { resolveRecordLoadout, composeStats, composeTalents, loadoutRecord } from '../../shared/loadoutRecord.js';
 import { atPotential, isPotential, POTENTIAL_DEFAULT, cultivateMul } from '../../shared/potential.js';
+import { balancedBackups, balancedUnitRecord } from '../../shared/unitBalance.js';
 import { standInRecord } from '../../shared/standIn.js';
 import { diyRecordOf, diyTokenOwner } from '../../shared/diy.js';
 import { normHitArea } from './body.js';
@@ -862,9 +863,21 @@ export function toDataSource(data) {
  */
 export function withUnitLoadouts(ds, players) {
   if (!ds || typeof ds.getChess !== 'function' || isLoadoutView(ds)) return ds;
+  const balance = Array.isArray(players) ? players.find(p => p?.unitBalance)?.unitBalance : null;
+  if (balance && ds.raw) {
+    const changed = Object.create(ds);
+    const chess = { ...ds.raw.chess };
+    for (const [id, deltas] of Object.entries(balance.records ?? {})) {
+      const record = ds.rawChess?.(id) ?? chess[id];
+      if (record) chess[id] = balancedUnitRecord(record, deltas);
+    }
+    changed.raw = { ...ds.raw, chess, backups: balancedBackups(ds.rawBackups?.() ?? ds.raw.backups, balance.forms) };
+    changed._chess = new Map();
+    ds = changed;
+  }
   const map = new Map();
   const conflicts = new Set();
-  let any = false;
+  let any = !!balance;
   for (const p of Array.isArray(players) ? players : []) {
     for (const u of (p && Array.isArray(p.units) ? p.units : [])) {
       if (!u || u.kind === 'token' || typeof u.chessId !== 'string') continue;

@@ -1,15 +1,15 @@
 import { COLS } from '../constants.js';
 import { tileKeyOf } from '../targeting.js';
+import { invasionBondValue as value, invasionBondFraction as fraction } from './invasionBondValues.js';
 
 const FIRST_CONTROL = new Set(['stun', 'freeze', 'bind']);
 const REVIVED_OFFSPRING = new Set(['death', 'split', 'seabornSplit', 'revive']);
 const NORMAL_DAMAGE = new Set(['phys', 'arts', 'true', 'elemental']);
 const FLIGHT_BUFF = 'invasion:subFly';
 const REFLECTION_SLOW = 'reg:refslow';
-const DOT_MULTIPLIER = [1, 1.15, 1.3];
 
 export function invasionDotMultiplier(enemy) {
-  return DOT_MULTIPLIER[enemy?.invasionBonds?.tiers?.mon_sub_dot ?? 0] ?? 1;
+  return 1 + fraction(enemy, 'mon_sub_dot', 'damagePct');
 }
 
 export function installInvasionSubBonds(battle, api) {
@@ -24,23 +24,25 @@ export function installInvasionSubBonds(battle, api) {
     if (!tier || !enemy.alive) return;
     flightTimers.get(enemy)?.cancel();
     battle.removeBuff(enemy, FLIGHT_BUFF);
-    flightTimers.set(enemy, battle.after(3, () => {
+    flightTimers.set(enemy, battle.after(value(enemy, 'mon_sub_fly', 'delay'), () => {
       flightTimers.delete(enemy);
-      if (enemy.alive) battle.addBuff(enemy, { key: FLIGHT_BUFF, mods: { moveMul: tier === 2 ? 1.25 : 1.15 } });
+      if (enemy.alive) battle.addBuff(enemy, { key: FLIGHT_BUFF, mods: { moveMul: 1 + fraction(enemy, 'mon_sub_fly', 'movePct') } });
     }, { owner: enemy }));
   }
 
   function startRecovery(enemy) {
     const tier = api.tier(enemy, 'mon_sub_reborn');
     if (!tier || !enemy.alive) return;
-    const fraction = tier === 2 ? 0.07 : 0.04;
+    const heal = fraction(enemy, 'mon_sub_reborn', 'healPct');
+    const ticks = value(enemy, 'mon_sub_reborn', 'recoveryTicks');
     rebornTimers.get(enemy)?.cancel();
+    if (!ticks) return;
     rebornTimers.set(enemy, battle.every(1, (_, timer) => {
-      if (!enemy.alive || timer.count === 5) {
+      if (!enemy.alive || timer.count >= ticks) {
         timer.cancel();
         rebornTimers.delete(enemy);
       }
-      if (enemy.alive) battle.heal({ source: enemy, target: enemy, amount: enemy.s.maxHp * fraction, mode: 'regen' });
+      if (enemy.alive) battle.heal({ source: enemy, target: enemy, amount: enemy.s.maxHp * heal, mode: 'regen' });
     }, { owner: enemy }));
   }
 
@@ -60,7 +62,13 @@ export function installInvasionSubBonds(battle, api) {
     const { target, status } = ctx;
     if (ctx.cancel || !FIRST_CONTROL.has(status) || firstControl.has(target)) return;
     const tier = api.tier(target, 'mon_sub_special');
-    if (tier) ctx.duration *= tier === 2 ? 0.55 : 0.75;
+    if (!tier || !(ctx.duration > 0)) return;
+    const reduction = fraction(target, 'mon_sub_special', 'reductionPct');
+    if (reduction === 1) {
+      // A fully resisted application has no statusApplied event to consume the protection.
+      firstControl.add(target);
+      ctx.duration = 0;
+    } else ctx.duration *= 1 - reduction;
   }, { priority: -100 });
 
   // Immunity and cancellation can refuse the shortened status. Only a successful application uses the protection.
@@ -78,23 +86,23 @@ export function installInvasionSubBonds(battle, api) {
     if (!tier || dmg.type !== 'arts' || reflected.has(target) || !target.findBuff('ab:refraction') || target.s.flags.silence) return;
     if (source?.side !== 'ally' || !source.alive || !source.deployed || battle.time < (reflectionReady.get(source) ?? 0) - 1e-9) return;
     reflected.add(target);
-    reflectionReady.set(source, battle.time + 6);
+    reflectionReady.set(source, battle.time + value(target, 'mon_sub_reflection', 'cooldown'));
     battle.applyStrongest(source, REFLECTION_SLOW, {
-      source: target, duration: 3, value: tier === 2 ? -25 : -15, mods: aspd => ({ aspd }),
+      source: target, duration: value(target, 'mon_sub_reflection', 'duration'),
+      value: -value(target, 'mon_sub_reflection', 'attackSpeed'), mods: aspd => ({ aspd }),
     });
   });
 
   battle.on('elementHit', ({ source, target, dmg }) => {
     if (target.side !== 'ally' || !dmg.tags.includes('enemyAbility') || dmg.tags.includes('invasionBond')) return;
     const tier = api.tier(source, 'mon_sub_element');
-    if (tier) dmg.mul *= tier === 2 ? 1.25 : 1.15;
+    if (tier) dmg.mul *= 1 + fraction(source, 'mon_sub_element', 'elementPct');
   });
 
   battle.on('damageOutput', (ctx) => {
     const { source, target, dmg } = ctx;
-    if (target.side !== 'ally' || target.hpRatio >= 0.35 || (dmg.type !== 'phys' && dmg.type !== 'arts')) return;
-    const tier = api.tier(source, 'mon_sub_critic');
-    if (tier) ctx.amount *= tier === 2 ? 1.25 : 1.15;
+    if (target.side !== 'ally' || (dmg.type !== 'phys' && dmg.type !== 'arts') || !api.tier(source, 'mon_sub_critic')) return;
+    if (target.hpRatio < fraction(source, 'mon_sub_critic', 'hpPct')) ctx.amount *= 1 + fraction(source, 'mon_sub_critic', 'damagePct');
   });
 
   // This also observes scripted blockers that report the normal blocked event.
@@ -104,13 +112,15 @@ export function installInvasionSubBonds(battle, api) {
     if (!tier) return;
     const attackType = enemy.mem.ab?.atkType ?? enemy.profile?.dmgType ?? enemy.def?.dmgType;
     const type = NORMAL_DAMAGE.has(attackType) ? attackType : 'phys';
-    const amount = enemy.s.atk * (tier === 2 ? 1.5 : 1);
+    const amount = enemy.s.atk * fraction(enemy, 'mon_sub_invisible', 'damagePct');
+    const radius = value(enemy, 'mon_sub_invisible', 'radius');
     const tile = tileKeyOf(enemy);
     if (tile < 0 || !(amount > 0)) return;
     const row = Math.floor(tile / COLS), col = tile % COLS;
     const neighbors = battle.allyUnits.filter(target => {
       if (!target.alive || !target.deployed || target.hidden) return false;
-      return Math.max(Math.abs(target.tileR - row), Math.abs(target.tileC - col)) === 1;
+      const distance = Math.max(Math.abs(target.tileR - row), Math.abs(target.tileC - col));
+      return distance > 0 && distance <= radius;
     });
     for (const target of neighbors) {
       battle.dealDamage({ source: enemy, target, amount, type, attackType: 'SPLASH',

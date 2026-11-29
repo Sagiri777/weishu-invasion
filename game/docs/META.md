@@ -1,12 +1,24 @@
 # META.md — match & meta engine (server/match)
 
-In 4v4, both camps receive `m.public.duelMatchups`. Each row contains the current attacker and defender seats, their deployed formations and bonds, the individual battlefield ID and its blue-gate count. A sidebar avatar opens the camp roster. During preparation, a roster avatar uses `m.public.duelFormationMaps` to show terrain and bounds with the selected camp's preparation camera. During combat, a roster avatar uses `g.watch` with the current field ID. The selected player supplies the bond strip's owner and palette even when both paired players share the field. Live counts come from the individual battle, and the joint count comes from its own field.
+4v4 的经济设置随 `SP_BALANCE_OVERRIDE` 或 `4v4/data/balance.local.json` 热载入。干员方用 `operatorEconomy`，怪物方用 `monsterEconomy`。`upgrade.level1` 到 `level5` 对应 1→2 至 5→6 级，`recruit.tier1` 到 `tier6` 对应招募阶级，`income.round1` 到 `round14` 在对应回合开始时结算。金额可填零，清除覆盖后按当局版本、模式和卡牌恢复。显示和扣款共用商店价格，升级折扣、道具与晋升奖励按原规则计算。
 
-The 4v4 bridge agrees on one preparation deadline per round. Both camps publish that timestamp in `m.public.deadline` and the duration in `m.public.prepSeconds` for the gauge. A camp that locks its board early still shows the clock while waiting for the opponent. Each server uses its existing prep expiry handler to finish pending selections and lock that camp's lineup.
+`m.public.allianceBondView` 提供本版本已修改盟约的说明、门槛和调整项。双方大厅的 S.W.E.E.P. 报告会在打开期间重新读取说明。自定义说明可以引用数值字段，数值和文字都能单独恢复默认。
+
+The camp lobby checks the occupied seat counts and snapshots both rosters at launch. The match hosts use these
+original seat numbers for round pairings, invasion waves and spectator streams. A 2v2 room therefore publishes two
+rows in `m.public.duelMatchups` even when its players use seats P2 and P4.
+
+In 4v4, both camps receive `m.public.duelMatchups`. Each row contains the current attacker and defender seats, their current shop levels, deployed formations and bonds, the individual battlefield ID and its blue-gate count. A sidebar avatar opens the camp roster. During preparation, a roster avatar uses `m.public.duelFormationMaps` to show terrain and bounds with the selected camp's preparation camera. During combat, a roster avatar uses `g.watch` with the current field ID. The selected player supplies the bond strip's owner and palette even when both paired players share the field. Live counts come from the individual battle, and the joint count comes from its own field.
+
+The 4v4 bridge agrees on one preparation deadline per round. Preparation rises from 45 seconds in round 1 to 180 seconds in round 14. Both camps publish that timestamp in `m.public.deadline` and the duration in `m.public.prepSeconds` for the gauge. A camp that locks its board early still shows the clock while waiting for the opponent. Each server uses its existing prep expiry handler to finish pending selections and lock that camp's lineup.
 
 The 4v4 round result's `successfulInvasion` flag queues one fund for each invasion player. It records whether a creature that entered a blue gate contributed to the final LP charge. Independent invasion reads the same condition from the AI defence. Rewards enter the next round through `pendingFunds`.
 
-Invasion's `scaleInvasionRound` in `server/match/monsterBonuses.js` applies each round's HP, ATK and DEF multipliers to the prepared stats. Both `m.unitStats` and the outgoing wave use this function. The panel rounds the displayed values and the wave retains the calculation's precision.
+Invasion's `scaleInvasionRound` in `server/match/monsterBonuses.js` applies each round's HP, ATK and DEF multipliers to the prepared stats. Both `m.unitStats` and the outgoing wave use this function. The panel rounds the displayed values and the wave retains the calculation's precision. The 4v4 bridge reads `data/round_scaling.local.json` when the studio saves a change. During prep, `m.public.invasionRoundScalingRevision` prompts the panel to request fresh stats. Combat locks one set of multipliers for the round.
+
+In 4v4 Invasion, the draw and fixed mode restrictions apply to recruitment. The deployed lineup sets bond tiers in both
+the board view and the outgoing wave. `m.public.disabledBonds` lists recruitment restrictions, while `m.public.inactiveBonds`
+is empty for battle.
 
 `m.private.invasionWave` lists each group's red gate, entry time and per-creature interval in real seconds. The preparation
 animation uses those group entries. The outgoing wave applies the 3× gaps and converts to the Alliance combat clock.
@@ -22,6 +34,8 @@ Under `monsterOnly`, bounty, supply and equipment-shop schedules produce `m.publ
 4v4 gate mapping correction (2026-11-17): monster upper (16,7) now maps to operator upper (12,10), and monster lower (13,7) to operator lower (9,10). `bridge/gates.js` provides the shared operator entrance order. The legacy lineup conversion also selects routes by entrance instead of array order, preserving both gates when an original template contains only one. Actual spawn coordinates and preview names are regression-tested together for walkers and flyers.
 
 4v4 flight route correction (2026-11-17): monster bridge payloads no longer mark every enemy as a ground unit. isFlyKey/classOf read the actual enemy behind the card (including native two-star variants); the defender chooses the matching official flight route without discarding checkpoints. Both solo directions pass version data through the same adapter. Near-ground hovering retains WALK pathfinding. For an absent early-round gate route, reusing flight checkpoints with a changed start is an explicit 4v4 assumption.
+
+In the Invasion client, pregame battlefield previews resolve the selected Alliance arena through `fieldStage`. The thumbnail and magnifier share the same stage and cell layout. If the local 3D scene is absent, they use the arena's terrain grid.
 
 4v4 monster spectator correction (2026-11-17): field metadata retains the opponent's official stage id. Both screen selection and renderer battle entry resolve its `arena_<id>` record; renderer entry previously reloaded the same-named monster prep stage and discarded the official scene. Prep scouting still resolves the original grid. The live rect and arena are restored together when returning from the pen.
 

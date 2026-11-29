@@ -28,7 +28,7 @@ test('4v4 disables both boss phases in both camps, with 14 ordinary rounds', () 
     }
     for (const Prep of [OpsPrep, MonsterPrep]) {
       let combats = 0;
-      const m = { phase: 'PREP', round: 14, gd: { bossRound: null, hiddenRound: null },
+      const m = { phase: 'PREP', round: 14, order: [], gd: { bossRound: null, hiddenRound: null },
         _cancelRehearsal() {}, setDeadline() {}, alivePlayers: () => [],
         startCombat: () => combats++, startFinalAssault: () => assert.fail('boss entered') };
       Prep.prototype.endPrep.call(m);

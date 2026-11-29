@@ -442,6 +442,7 @@ export class MatchPhases {
   _startRoundAfterOffers(r) {
     this.phase = PHASE.ROUND_START;
     this.round = r;
+    this._lockedInvasionScaling = null;
     this.fields = [];
     this.watchers.clear();
     this.unitePlan = null;

@@ -1,3 +1,4 @@
+import './helpers/default-balance.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeMatch, give, legalTileFor } from '../game/test/match/harness.js';
@@ -45,7 +46,7 @@ test('invasion preparation cards show the attributes of the monsters this round 
     const fighterId = 'chess_mon_enemy_10054_cjhot_b';
     const pieces = [balloonId, fighterId].map((id) => give(m, ps, id, 'board', legalTileFor(m, ps, id)));
     grantInvasionBonus(ps, 'invasion_drill');
-    for (const [round, expectedHp] of [[1, 3780], [14, 18480]]) {
+    for (const [round, expectedHp] of [[1, 4410], [14, 20160]]) {
       m.round = round;
       assert.equal(m.handle(ps.playerId, { t: 'g.unitStats', seq: round }).ok, true);
       const stats = h.lastTo(ps.playerId, 'm.unitStats').units;
@@ -140,20 +141,20 @@ test('each invasion round applies its own health, attack and defense multipliers
     const lineup = [{ r: 0, c: 0, chessId: 'chess_mon_enemy_10054_cjhot_b', stats }];
     const multipliers = [
       // Round, health, attack, defense.
-      [1, 1.8, 1.1, 0.8],
-      [2, 1.8, 1.2, 0.8],
-      [3, 1.9, 1.2, 0.8],
-      [4, 2.2, 1.3, 0.8],
-      [5, 2.4, 1.3, 0.85],
-      [6, 2.6, 1.3, 0.9],
-      [7, 2.6, 1.4, 1],
-      [8, 3.2, 1.5, 1.1],
-      [9, 3.8, 1.6, 1.25],
-      [10, 4.2, 1.7, 1.4],
+      [1, 2.1, 1.5, 0.8],
+      [2, 2.1, 1.5, 0.8],
+      [3, 2.2, 1.6, 0.8],
+      [4, 2.3, 1.6, 0.8],
+      [5, 2.3, 1.6, 0.85],
+      [6, 2.4, 1.7, 0.9],
+      [7, 2.6, 1.7, 1],
+      [8, 2.8, 1.7, 1.1],
+      [9, 3.2, 1.7, 1.25],
+      [10, 4.2, 1.8, 1.4],
       [11, 5.6, 1.8, 1.55],
-      [12, 6.4, 1.9, 1.7],
-      [13, 7.6, 2, 1.9],
-      [14, 8.8, 2.1, 2.1],
+      [12, 6.8, 1.9, 1.7],
+      [13, 8.2, 2, 1.9],
+      [14, 9.6, 2.1, 2.1],
     ];
     for (const [round, hp, atk, def] of multipliers) {
       match.round = round;
@@ -165,6 +166,98 @@ test('each invasion round applies its own health, attack and defense multipliers
       assert.equal(payload.spawns[0].star, 2);
     }
     assert.equal(stats.maxHp, 1000);
+  } finally { h.m.dispose(); }
+});
+
+test('特殊 uses per-seat distinct species, then multiplies round-adjusted attributes by the highest tier', () => {
+  const h = makeMatch({ mode: 'solo', data: monsterData(version), modeId: 'mode_single_6' });
+  try {
+    h.autoHumans().start().runToPhase('PREP', 1);
+    const m = h.m, player = m.order[0];
+    const bond = 'mon_minor_special';
+    player.board.clear();
+    player.hand.fill(null);
+    player.temp.fill(null);
+    player.recompute();
+    grantInvasionBonus(player, 'invasion_drill');
+    m.round = 14;
+
+    const members = m.gd.visibleChess.filter(id => m.gd.chess(id).bonds.includes(bond))
+      .sort((a, b) => m.gd.chess(a).tier - m.gd.chess(b).tier);
+    assert.deepEqual(members.map(id => m.gd.chess(id).tier), [3, 4, 6, 6]);
+    const other = m.gd.visibleChess.find(id => !m.gd.chess(id).bonds.includes(bond));
+    const place = id => give(m, player, id, 'board', legalTileFor(m, player, id));
+    place(other);
+    const ward = place(members[0]);
+    place(members[0] + '_b');
+
+    const statsKeys = ['maxHp', 'atk', 'def', 'res', 'aspd', 'moveSpeed', 'hpRecoveryPerSec'];
+    const allSpawns = lineup => m._monsterWavePayload(lineup).spawns;
+    assert.ok(allSpawns(m._monsterLineup()).every(s => s.invasionBonds.tiers[bond] === undefined));
+    for (const [ids, bondTier, multiplier] of [[members.slice(1, 2), 1, 2], [members.slice(2), 2, 2.6]]) {
+      for (const id of ids) place(id);
+      const lineup = m._monsterLineup();
+      const expectedTierByUnit = new Map(lineup.map(({ uid, chessId }) => [uid, m.gd.chess(chessId).tier]));
+      const baseline = new Map(allSpawns(lineup.map(p => ({ ...p, sourcePlayerId: 'alone:' + p.uid })))
+        .map(s => [s.uid, s.stats]));
+      const spawns = allSpawns(lineup);
+      for (const s of spawns) {
+        const special = s.invasionBonds.members.includes(bond);
+        const coins = new Map([[3, 1], [4, 2], [6, 4]]).get(expectedTierByUnit.get(s.uid));
+        assert.equal(s.invasionBonds.tiers[bond], special ? bondTier : undefined);
+        assert.equal(s.invasionBonds.specialCoins, special ? coins : undefined);
+        for (const key of statsKeys) assert.equal(s.stats[key], baseline.get(s.uid)[key] * (special ? multiplier : 1), key);
+        assert.equal(s.stats.bat, baseline.get(s.uid).bat);
+      }
+      assert.equal(m.handle(player.playerId, { t: 'g.unitStats', seq: bondTier }).ok, true);
+      const card = h.lastTo(player.playerId, 'm.unitStats').units.find(entry => entry.uid === ward.uid);
+      const { stats } = spawns.find(s => s.uid === ward.uid);
+      assert.equal(card.maxHp, Math.round(stats.maxHp));
+      assert.equal(card.res, Math.round(Math.min(100, stats.res)));
+      assert.equal(card.moveSpeed, Math.round(stats.moveSpeed * 100) / 100);
+      assert.equal(card.interval, Math.round(stats.bat * 100 / stats.aspd * 100) / 100);
+    }
+  } finally { h.m.dispose(); }
+});
+
+test('特殊 rewards survive the defender wave, report validation, and joint re-entry', () => {
+  const h = makeMatch({ mode: 'solo', data: monsterData(version), modeId: 'mode_single_6' });
+  try {
+    const m = h.m;
+    m.round = 14;
+    const ids = m.gd.visibleChess.filter(id => m.gd.chess(id).bonds.includes('mon_minor_special'));
+    const lineup = ids.map((chessId, i) => ({ r: 16, c: 7 + i, chessId, sourcePlayerId: 'attacker' }));
+    const payload = JSON.parse(JSON.stringify(m._monsterWavePayload(lineup)));
+    const wave = applyOpsWave(raw.waves.act3autochess_01, payload, gd);
+    wave.spawns = wave.spawns.map(s => ({ ...s, count: 1 }));
+    const opts = { ...defender(wave), round: 14, flags: { duelGateLeaks: true },
+      players: [{ playerId: 'defender', units: [], bonds: {} }] };
+    const spec = buildBattleSpec(opts);
+    const lane = createBattleFromSpec(spec, ds);
+    lane.step();
+    assert.equal(lane.enemies.length, 4);
+    const sixth = lane.enemies.find(e => e.defId === 'enemy_2002_bearmi');
+    const credit = ownerId => ({ side: 'ally', ownerId, stats: { kills: 0 } });
+    for (const e of lane.enemies) {
+      if (e === sixth) lane.leak(e);
+      else lane.dealHPLose({ source: credit('defender'), target: e, amount: e.hp });
+    }
+    lane.step();
+    const wire = compactResult(lane.result());
+    assert.equal(wire.perPlayer.defender.coins, 7);
+    const validated = validateClientResult(spec, wire, { gd });
+    assert.ok(validated.ok, validated.reason);
+    const jointWave = buildUniteWave(gd, validated.result.perPlayer.defender.leaked, 14, 60);
+    const jointOpts = { ...defender(jointWave), kind: 'unite', players: [{ playerId: 'helper', units: [], bonds: {} }] };
+    const joint = createBattleFromSpec(buildBattleSpec(jointOpts), ds);
+    joint.step();
+    assert.equal(joint.enemies.length, 1);
+    const survivor = joint.enemies[0];
+    assert.equal(survivor.s.maxHp, sixth.s.maxHp);
+    joint.kill(survivor, credit('helper'));
+    joint.step();
+    assert.equal(joint.result().perPlayer.helper.coins, 4);
+    assert.equal(lane.errorCount + joint.errorCount, 0);
   } finally { h.m.dispose(); }
 });
 

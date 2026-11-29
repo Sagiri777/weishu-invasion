@@ -1,6 +1,7 @@
 // Preparation effects of 规程 commands. Official keys/blackboards select behaviour; no reused band ids.
 import { paramsOf, openSkillChangeDraft, reconcileCommandChests } from './bandCommands.js';
 import { pieceBonds as bondsOfPiece } from './bondsMeta.js';
+import { discountShopUpgrade } from '../../../bridge/balance-economy.js';
 
 const slotsOf = ps => ps.shop.slots.flatMap((s, i) => s?.kind === 'chess' && !s.sold ? [i] : []);
 const mark = (ps, data) => (ps.commandMarks ||= []).push({ id: ps.m.nextUid(), round: ps.m.round, ...data });
@@ -174,7 +175,7 @@ export const commandPassive = {
       // [ASSUMED] The gain counter starts anew at each shop level; a gain includes rewards and grants.
       const key = `command:discount:${ps.shop.level}`;
       ps.counters[key] = (ps.counters[key] || 0) + 1;
-      if (ps.counters[key] === p.count) ps.shop.upgradePrice = Math.max(0, ps.shop.upgradePrice - p.value);
+      if (ps.counters[key] === p.count) discountShopUpgrade(ps.shop, p.value);
     }
   },
   onPrice(ps, s, ctx, ev) {

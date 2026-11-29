@@ -119,6 +119,8 @@ export function penEntries(list) {
     const count = Math.max(1, Math.min(200, Math.trunc(Number(e.count) || 1)));
     out.push({
       enemyKey: e.enemyKey, count, gate: e.gate === 'upper' ? 'upper' : 'lower', t: Number.isFinite(Number(e.t)) ? Number(e.t) : 0,
+      ...(e.stats ? { stats: e.stats } : {}),
+      ...(Number.isInteger(e.sourceUid) ? { sourceUid: e.sourceUid } : {}),
       fly: !!e.fly, boss: !!e.boss || e.tag === 'boss', elite: !!e.elite || !!e.boss || e.tag === 'boss', i,
     });
   });
@@ -222,6 +224,8 @@ export function layoutPen(list, opts = {}) {
     const e = p.entry;
     return {
       key: `${idx}:${e.enemyKey}`, enemyKey: e.enemyKey, row: p.tile[0], col: p.tile[1],
+      ...(e.stats ? { stats: e.stats } : {}),
+      ...(Number.isInteger(e.sourceUid) ? { sourceUid: e.sourceUid } : {}),
       x: p.tile[1] + off[0] + jx, y: p.tile[0] + off[1] + jy,
       fly: e.fly, elite: e.elite, boss: e.boss, t: e.t, zone: p.zone,
     };

@@ -1,12 +1,14 @@
-import fs from 'node:fs';
+import { invasionBondSetting, invasionEffectSnapshot, monsterUnitRules as rules } from '../../../bridge/balance-invasion-bonds.js';
 import { tierFor } from './bondsMeta.js';
 
-const rules = JSON.parse(fs.readFileSync(new URL('../../../data/monster_bond_effects.json', import.meta.url), 'utf8'));
 export const monsterCountBondIds = Object.freeze(Object.keys(rules.bonds));
 export const monsterSpawnInterval = rules.spawnInterval;
 
-export function sizeMonsterLineup(lineup, gd = null, disabledBonds = []) {
-  const off = new Set([...disabledBonds, ...(gd?.modeInactiveBonds || [])]);
+export function specialMonsterStatMultiplier(tier) {
+  return rules.special.statMultipliers[tier - 1] ?? 1;
+}
+
+export function sizeMonsterLineup(lineup, gd = null, overrides = gd?.invasionBondOverrides) {
   const byPlayer = new Map();
   const records = lineup.map((unit) => {
     const record = gd?.chess(unit.chessId);
@@ -23,24 +25,36 @@ export function sizeMonsterLineup(lineup, gd = null, disabledBonds = []) {
       if (!members.has(id)) members.set(id, new Set());
       members.get(id).add(species);
     }
-    return { unit, star, baseCount, bonds, members, species };
+    return { unit, star, baseCount, bonds, members, species, monsterTier: record?.tier };
   });
-  return records.map(({ unit, star, baseCount, bonds, members, species }) => {
+  return records.map(({ unit, star, baseCount, bonds, members, species, monsterTier }) => {
     let count = baseCount + (unit.extraMembers || 0);
     const tiers = {};
+    const values = {};
     for (const id of bonds) {
+      if (gd?.battleInactiveBonds?.has(id)) continue;
       const distinct = members.get(id).size;
-      const bond = gd?.bond?.(id);
-      if (bond && !gd.modeInactiveBonds?.has(id)) {
-        const tier = tierFor(bond, distinct);
-        if (tier > 0 && (!rules.bonds[id] || !off.has(id))) tiers[id] = tier;
-      }
-      if (off.has(id)) continue;
-      const countBonus = rules.bonds[id]?.findLast(entry => distinct >= entry.distinctSpecies);
-      count += countBonus?.extraPerUnit ?? 0;
+      const bond = gd?.bond?.(id, overrides);
+      const tier = bond ? tierFor(bond, distinct) : 0;
+      if (!tier) continue;
+      tiers[id] = tier;
+      const patch = overrides?.[id];
+      const effect = invasionEffectSnapshot(id, tier, patch);
+      if (effect) values[id] = effect;
+      const countBonus = rules.bonds[id]?.[tier - 1];
+      if (countBonus) count += invasionBondSetting(id, 'extraPerUnit' + tier, patch) ?? countBonus.extraPerUnit;
     }
     const invasionBonds = { tiers, members: bonds, species, seat: unit.sourcePlayerId ?? null,
       gate: unit.gateIndex === 1 ? 'lower' : 'upper' };
+    if (Object.keys(values).length) invasionBonds.values = values;
+    const special = tiers.mon_minor_special;
+    if (special) {
+      const patch = overrides?.mon_minor_special;
+      const coins = invasionBondSetting('mon_minor_special', 'coins' + monsterTier, patch) ?? rules.special.coinsByTier[monsterTier];
+      if (coins > 0) invasionBonds.specialCoins = coins;
+      const multiplier = invasionBondSetting('mon_minor_special', 'statMultiplier' + special, patch);
+      if (Number.isFinite(multiplier)) invasionBonds.specialStatMultiplier = multiplier;
+    }
     return { ...unit, star, count, invasionBonds };
   });
 }

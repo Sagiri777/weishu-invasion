@@ -90,6 +90,7 @@
 // tools/botbench.mjs.
 
 import { botBondUnavailable } from './botBondGroups.js';
+import { minimumRecruitPrice, syncMatchEconomy } from '../../../bridge/balance-economy.js';
 import { advisorPlan, planOf, planMain, planSells, planItemWanted, planEquips, planContains, planUnitWeight, planPlacementWeight,
   planBuyTarget } from './aiPlan.js';
 import { planProtected } from './aiEconomy.js';
@@ -869,10 +870,10 @@ export function refreshLayers(m, ps) {
  * §37.35 [ASSUMED]: refresh for the layers alone when they pay TRADE_MIN per fund (refreshLayers), keeping 2 funds — after a
  * merge copy or a missing focus member the shop shows is bought.
  */
-function layerRefresh(m, ps) {
+function layerRefresh(m, ps, minPrice) {
   const gd = ps.gd || m.gd;
   const cost = ps.shop.freeRefreshes > 0 ? 0 : gd.refreshPrice;
-  if (ps.funds < cost + 2 || ps.shop.frozen || refreshLayers(m, ps) < tradeMin(m) * Math.max(1, cost)) return false;
+  if (ps.funds < cost + minPrice || ps.shop.frozen || refreshLayers(m, ps) < tradeMin(m) * Math.max(1, cost)) return false;
   const ctx = context(m, ps);
   if (ps.shop.slots.some((s) => s && !s.sold && s.kind === 'chess' && ps.priceOf(s) <= ps.funds && (ps.completesChessMerge(s.id)
     || (ctx.focus && !ctx.owned.bases.has(gd.baseIdOf(s.id)) && (chessRec(m, s.id, ps)?.bonds || []).includes(ctx.focus))))) return false;
@@ -2696,6 +2697,7 @@ function pagerRefresh(m, ps) {
 
 /** Buying / rerolling toward the lineup; a step generator (yields after each purchase or reroll). */
 export function* buyLoopSteps(m, ps, { fillOnly = false, maxRefreshes = 0, policy = null } = {}) {
+  syncMatchEconomy(m);
   const gd = ps?.gd || m.gd;
   const plan = planOf(m, ps);
   const advisorEconomy = plan.economy;
@@ -2704,7 +2706,6 @@ export function* buyLoopSteps(m, ps, { fillOnly = false, maxRefreshes = 0, polic
   // §37.71: caps the ordinary search below only (layerRefresh, bandRefresh and pagerRefresh keep their own rules)
   if (advisorEconomy?.maxRefreshes != null) maxRefreshes = Math.min(maxRefreshes, advisorEconomy.maxRefreshes);
   let refreshes = 0;
-  const minPrice = 2;
   const reserve = fundsReserve(m, ps);
   const customPolicy = !!policy;
   // the best lineup is reused while the owned chess stay the same (a refresh changes only the shop)
@@ -2714,7 +2715,8 @@ export function* buyLoopSteps(m, ps, { fillOnly = false, maxRefreshes = 0, polic
     // §37.69: the 杰西卡 seat's missing 谢拉格 members come first
     if (!policy && pagerBuy(m, ps)) { memo = null; continue; }
     if (!policy && !fillOnly && tradeOnce(m, ps, () => context(m, ps))) continue;
-    if (!policy && !fillOnly && layerRefresh(m, ps)) { refreshes++; continue; }
+    const minPrice = minimumRecruitPrice(m, ps);
+    if (!policy && !fillOnly && layerRefresh(m, ps, minPrice)) { refreshes++; continue; }
     if (policy) takeOffers(m, ps, policy); // a merge reward can enable another merge before upgrading
     if (customPolicy && !fillOnly && policy.canLevel(m, ps)) {
       const oldLevel = ps.shop.level;

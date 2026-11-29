@@ -1945,8 +1945,8 @@ export class UnitView {
         if (clipFlip && this.imp) this.imp.dirty = true;   // masks on / off: the slot is redrawn either way
         this._updateImpostor(sc, flip, tint, animDt, interval, held);
       } else {
-        if (this.imp) this._leaveImpostor();
-        this._drawDirect(sc, flip, tint, animDt, held);
+        if (this.imp) this.releaseImpostor();
+        this._drawDirect(sc, flip, tint, animDt, held, false, dt, lvl > 0 ? 1 / 30 : 1 / 60);
       }
     }
     // the diamond is only needed while no model shows (a cross-fade keeps whatever diamond was already up)
@@ -2489,13 +2489,13 @@ export class UnitView {
   }
 
   /** Draw the skeleton itself this frame (no impostor, or bypassing it): posed by `animDt` unless `held` / `posed`. */
-  _drawDirect(sc, flip, tint, animDt, held, posed = false) {
+  _drawDirect(sc, flip, tint, animDt, held, posed = false, wallDt = 0, poseInterval = 1 / 60) {
     const sp = this.actor.spine;
     sp.alpha = this.swapT;
     sp.scale.set(sc * flip, sc * this.modelKY);
     if (!posed) {
       if (held) this.actor.clock += animDt;
-      else this.actor.update(animDt);
+      else this.actor.update(animDt, wallDt, poseInterval);
     }
     if (this._tint !== tint) { this._tint = tint; sp.tint = tint; }
   }
@@ -2592,10 +2592,12 @@ export class UnitView {
     imp.sc = sc;
   }
 
-  _leaveImpostor() {
+  /** Release the cached frame, keeping any animation time it has yet to display. */
+  releaseImpostor() {
     const imp = this.imp;
     this.imp = null;
     if (!imp) return;
+    this._offDt += imp.acc;
     const atlas = this.ctx.impostors || null;
     if (imp.slot && atlas) atlas.free(imp.slot);
     imp.sprite.destroy();

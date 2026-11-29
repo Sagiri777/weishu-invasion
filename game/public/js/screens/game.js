@@ -1484,7 +1484,7 @@ function MatchScreen() {
         audio.sfx('click', { volume: 0.4 });
         // an enemy of the preview pen (research 09 §2.2 "Intel": tap it for its detail card)
         const penKey = previewEnemyKey(e);
-        if (penKey) { setDetail({ kind: 'enemy', id: penKey }); return; }
+        if (penKey) { setDetail({ kind: 'enemy', id: penKey, stats: e.unit?.stats, sourceUid: e.unit?.sourceUid }); return; }
         if (e.unitId != null || e.unit) { setDetail({ kind: 'unit', unit: e.unit || null, unitId: e.unitId, uid: e.uid, prepMapChar: e.prepMapChar === true }); return; }
         if (!Number.isInteger(e.uid)) return;
         setDetail({ kind: 'piece', uid: e.uid });
@@ -1715,12 +1715,21 @@ function MatchScreen() {
 
   // Resolve fresh field metadata even if a click carried its own info, so an open scout detail tracks item progress.
   const detailTarget = useMemo(() => {
+    if (detail?.kind === 'enemy' && detail.stats) {
+      const next = watchingOther ? field?.nextEnemies : priv?.nextEnemies;
+      const entries = next?.filter(e => e.enemyKey === detail.id && e.stats);
+      if (entries?.length) {
+        const current = entries.find(e => Number.isInteger(detail.sourceUid) && e.sourceUid === detail.sourceUid)
+          ?? (entries.length === 1 ? entries[0] : null);
+        if (current) return { ...detail, stats: current.stats };
+      }
+    }
     if (detail?.kind !== 'unit') return detail;
     const id = detail.unitId ?? detail.unit?.id;
     const u = (Array.isArray(field?.units) ? field.units : []).find((x) => x && x.id === id);
     return u ? { ...detail, unit: u } : detail;
-  }, [detail, field]);
-  const resolved = useMemo(() => resolveDetail(detailTarget, placeCtx.pieces, { priv, backups: gd.backups }), [detailTarget, placeCtx, gd.ready, data.locale()]);
+  }, [detail, field, priv?.nextEnemies, watchingOther]);
+  const resolved = useMemo(() => resolveDetail(detailTarget, placeCtx.pieces, { priv, backups: gd.backups }), [detailTarget, placeCtx, gd.ready, data.locale(), pub?.balanceRevision]);
   useEffect(() => { if (detail && !resolved && detail.kind === 'piece') setDetail(null); }, [resolved]);
   const snapHp = (() => {
     const id = resolved?.unitId;
@@ -1753,7 +1762,7 @@ function MatchScreen() {
       try { Promise.resolve(net.request('g.unitStats', { seq: statsSeqRef.current })).catch(() => {}); } catch { /* offline */ }
     }, 120);
     return () => clearTimeout(t);
-  }, [prepStatsUid, priv, phase]);
+  }, [prepStatsUid, priv, phase, pub?.invasionRoundScalingRevision, pub?.balanceRevision]);
   const liveStats = (() => {
     if (prepStatsUid != null) {
       const e = unitStats && unitStats.round === pub?.round ? unitStats.units.get(prepStatsUid) : null;
@@ -2030,7 +2039,7 @@ function MatchScreen() {
   const detailBonds = detailOwner === strip.ownerId ? stripBonds : playerBonds({ pub: bondPub, priv, myId, ownerId: detailOwner, live: liveLayers });
   // bonds this mode never activates (标准: 10 of 23, 奥术 among them) — shown 本局禁用 on cards, chips and the popup.
   // A greyed regulation core uses another sentence (its operators cannot appear); covenant add-ons keep `off`.
-  const offBonds = modeOffBonds(getMode(pub?.modeId));
+  const offBonds = modeOffBonds(getMode(pub?.modeId), pub);
   const bondInfo = bondPop ? matchInfoModel(pub, {
     bonds: data.list('bonds'), chess: (id) => data.lookup('chess', id), mode: getMode(pub?.modeId),
   }) : null;
@@ -2139,7 +2148,7 @@ function MatchScreen() {
         bandId=${scoutBandId} bandOwner=${scoutBandOwner} effects=${viewedEffects}
         showInvasionWave=${showPrep && phase === PHASE.PREP && !spectator}
         onBond=${id => openBond(id, strip.ownerId, 'info')}
-        onEnemy=${(k, n) => setDetail({ kind: 'enemy', id: k, count: n })} onChess=${(id) => setDetail({ kind: 'chess', id, foreign: true })} />` : null}
+        onEnemy=${(k, n, stats, sourceUid) => setDetail({ kind: 'enemy', id: k, count: n, stats, sourceUid })} onChess=${(id) => setDetail({ kind: 'chess', id, foreign: true })} />` : null}
 
       ${bondPop ? html`<${bondOpen?.from === 'info' ? MatchBondDialog : BondPopup} bondId=${bondPop.bondId} entry=${bondPop.entry} priv=${bondPop.priv} banned=${pub?.bannedChess || []} owner=${bondPop.name} ownerId=${bondPop.ownerId}
         off=${offBonds.has(bondPop.bondId)} coreAbsent=${regulationCoreAbsent(bondInfo, bondPop.bondId)} morphMode=${morphMode}

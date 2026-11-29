@@ -8,13 +8,14 @@ import { invasionHighGroundMultiplier, usesInvasionHighGround } from '../../batt
 import { inInvasionCamera } from '../../battle/invasionBondsMinor.js';
 import {
   BOOM_RADIUS, nthOf, stOf, T, elem, hurt, targetsNear, allTargets, areaAllies, areaAlliesInTiles, byPriority,
-  stayRoute, spawnChildren, expose, auraBuff, watchDeaths, onTerrain, castSlot, grantHitShield, attackSkillOf,
+  stayRoute, spawnChildren, expose, auraBuff, watchDeaths, onTerrain, castSlot, grantHitShield, attackSkillOf, canCast,
 } from './helpers.js';
 import {
   unblockable, runWhenHit, blockWeight, taunt, maxTargets, ep, nthAttackPower, lowHpBuff, deathBoom, setFloat, float,
   reborn, frontGuard, unbalanced, skill, kitEp, kitPrisoner, kitStun3,
 } from './archetypes.js';
 import { hypot } from '../../detmath.js';
+import { straightClear } from '../../grid.js';
 import { passengerBus } from './passengers.js';
 import { boundedCount, PLUGIN_TIMES_MAX } from '../../../../shared/plugins/limits.js';
 import { bbCap } from '../../../../shared/plugins/officialBounds.js';
@@ -165,41 +166,208 @@ function kitParrot(ab) {
  * a stun in between included (community report of 2026-10-06, item 36).
  */
 const RUSH_LISTEN = 0.1;
+// The engine also uses the stun flag for sleep, freeze and levitation. The client distinguishes them.
+const stunOrBind = e => e.buffs.some(x => x.status === 'stun' || x.status === 'bind');
+const boarHeld = e => stunOrBind(e) || e.s.flags.freeze || e.s.flags.levitate;
 
-function kitRush(ab) {
-  const ms = T(ab, 'rush.dlancer_t[trigger].move_speed') ?? 0;
-  const iv = stepOf('rush.dlancer_t[trigger].interval', T(ab, 'rush.dlancer_t[trigger].interval') ?? 0.5, 0.5);
-  const max = boundedCount(T(ab, 'rush.dlancer_t[trigger].trig_cnt') ?? 0, bbCap('rush.dlancer_t[trigger].trig_cnt'), 0);
-  const scale = T(ab, 'firstattack.atk_scale') ?? 0;
-  // 晕眩 / 束缚 only (the client's STUNNED / UNMOVABLE flags: not 冻结, 沉睡 or 浮空, which hold flags.stun here too)
-  const held = (e) => e.buffs.some((x) => x.status === 'stun' || x.status === 'bind');
+function rushKit({ trigger, scaleKey, startOnSpawn, damage, held = stunOrBind, delayKey }) {
+  const speedKey = trigger + '.move_speed';
+  const intervalKey = trigger + '.interval';
+  const countKey = trigger + '.trig_cnt';
   const stop = (b, e, a) => { a.on = false; a.n = 0; b.removeBuff(e, 'ab:rush'); };
-  return [{
-    iv: RUSH_LISTEN,
-    // the listeners first look at once (waitFirstTriggerInterval 0): a walker spawned unblocked starts at t = 0
-    spawn(b, e, a) { a.on = !e.blockedBy && !held(e); a.n = 0; a.tries = 0; a.acc = 0; },
-    tick(b, e, a, dt) {
-      if (held(e)) { if (a.on) stop(b, e, a); return; }
-      if (!a.on) {
-        if (!e.blockedBy) { a.on = true; a.tries = 0; a.acc = 0; }
-        return;
+  return (ab) => {
+    const ms = T(ab, speedKey) ?? 0;
+    const iv = stepOf(intervalKey, T(ab, intervalKey) ?? 0.5, 0.5);
+    const max = boundedCount(T(ab, countKey) ?? 0, bbCap(countKey), 0);
+    const scale = T(ab, scaleKey) ?? 0;
+    const delay = delayKey ? T(ab, delayKey) ?? 0 : 0;
+    const delayedAttempts = iv > 0 ? Math.max(0, Math.ceil(delay / iv - 1e-9) - 1) : 0;
+    return [{
+      spawn(b, e, a) {
+        a.on = startOnSpawn && !e.blockedBy && !held(e);
+        a.listen = 0; a.n = 0; a.tries = 0; a.acc = 0;
+      },
+      tick(b, e, a, dt) {
+        // The 0.1s control listener and the data-defined speed trigger have independent clocks.
+        a.listen += dt;
+        if (a.listen >= RUSH_LISTEN - 1e-9) {
+          a.listen -= RUSH_LISTEN;
+          if (held(e)) { if (a.on) stop(b, e, a); return; }
+          if (!a.on && !e.blockedBy) {
+            a.on = true; a.tries = 0; a.acc = 0;
+            return;
+          }
+        }
+        if (!a.on || a.tries >= max || !(iv > 0)) return;
+        a.acc += dt;
+        const attempts = Math.min(Math.floor((a.acc + 1e-9) / iv), max - a.tries, STEP_PER_TICK);
+        if (!attempts) return;
+        a.acc -= attempts * iv;
+        a.tries += attempts;
+        // Attempts during the boar's predelay still consume its trigger budget.
+        const count = Math.max(0, a.tries - delayedAttempts);
+        if (a.n !== count) {
+          a.n = count;
+          b.addBuff(e, { key: 'ab:rush', mods: { moveMul: 1 + ms * count }, persist: true });
+        }
+      },
+      dealt(c, b, e, a) {
+        if (!a.on) return;
+        const t = c.target;
+        const amount = e.s.moveSpeed * scale;
+        stop(b, e, a);
+        if (t && t.alive && amount > 0) b.dealDamage({
+          source: e, target: t, amount, canDodge: false, noSp: true, ...damage, tags: ['enemyAbility', 'rush'],
+        });
+      },
+    }];
+  };
+}
+
+const kitLancerRush = rushKit({
+  trigger: 'rush.dlancer_t[trigger]', scaleKey: 'firstattack.atk_scale', startOnSpawn: true,
+  damage: { type: 'phys', isSkill: true },
+});
+
+// The local client (enm_pfb_16 and buff_template_holder) puts the knights' first listener check at 0.1 s
+// (waitFirstTriggerInterval). The active trigger survives a block until the first hit, and adds a normal melee arts hit.
+const kitBountyKnightRush = rushKit({
+  trigger: 'Rush.enemy_mmstck_t[trigger]', scaleKey: 'FirstAttack.atk_scale', startOnSpawn: false,
+  damage: { type: 'arts', applyWay: 'MELEE' },
+});
+
+const boarRush = rushKit({
+  trigger: 'Rush.mhboar_t[trigger]', scaleKey: 'FirstAttack.atk_scale', startOnSpawn: true,
+  held: boarHeld, delayKey: 'Rush.mhboar_t_predelay.predelay',
+  damage: { type: 'phys', applyWay: 'MELEE', calculation: 'precomputed', canDodge: true, noSp: false },
+});
+
+function kitBoar(ab) {
+  const scale = T(ab, 'Crash.atk_scale') ?? 0, stun = T(ab, 'Crash.stun') ?? 0;
+  // enm_pfb_13: Crash has a 0.5-radius trigger against low-tile character colliders.
+  let contacts = new Set();
+  return [...boarRush(ab), blockWeight(2), {
+    tick(b, e) {
+      const next = new Set();
+      for (const unit of areaAllies(b, e, e.x, e.y, 0.5 + ALLY_COLLIDER_RADIUS)) {
+        if (!b.grid.isLow(unit.tileR, unit.tileC)) continue;
+        next.add(unit.id);
+        if (contacts.has(unit.id) || !e.moving || e.blockedBy || e.s.flags.stun || e.s.flags.noMove) continue;
+        b.dealDamage({ source: e, target: unit, type: 'phys', amount: e.s.moveSpeed * scale,
+          applyWay: 'MELEE', calculation: 'precomputed', tags: ['enemyAbility', 'boarCrash'] });
+        if (stun > 0 && unit.alive) b.applyStatus(unit, 'stun', { duration: stun, source: e });
       }
-      if (a.tries >= max || !(iv > 0)) return;
-      a.acc += dt;
-      let grew = false;
-      let guard = 0;
-      while (a.acc >= iv - 1e-9 && a.tries < max && guard++ < STEP_PER_TICK) { a.acc -= iv; a.tries++; a.n++; grew = true; } // loop-cap: stepOf interval
-      if (grew) b.addBuff(e, { key: 'ab:rush', mods: { moveMul: 1 + ms * a.n }, persist: true });
-    },
-    dealt(c, b, e, a) {
-      if (!a.on) return;
-      const t = c.target;
-      const amount = e.s.moveSpeed * scale;
-      stop(b, e, a);
-      if (t && t.alive && amount > 0) b.dealDamage(e, t, { amount, type: 'phys', canDodge: false, isSkill: true, noSp: true, tags: ['enemyAbility', 'rush'] });
+      contacts = next;
     },
   }];
 }
+
+function kitSodaBottle(ab) {
+  const speedKey = 'Passive.enemy_nscola[speed]';
+  const interval = stepOf(speedKey + '.interval', T(ab, speedKey + '.interval'), 0.5);
+  const bonus = T(ab, speedKey + '.move_speed') ?? 0;
+  const capKey = speedKey + '.max_time';
+  const cap = boundedCount(T(ab, capKey), bbCap(capKey), 0);
+  const drain = T(ab, 'Passive.fixed_value_damage') ?? 0;
+  let layers = 0, applied = 0;
+  return [{
+    iv: interval,
+    tick(b, e) {
+      layers = e.blockedBy || stunOrBind(e) ? 0 : Math.min(cap, layers + 1);
+      // enemy_nscola[speed] updates the modifier only on an unblocked check.
+      if (e.blockedBy || layers === applied) return;
+      applied = layers;
+      if (layers) b.addBuff(e, { key: 'ab:sodaSpeed', mods: { moveMul: 1 + layers * bonus }, persist: true });
+      else b.removeBuff(e, 'ab:sodaSpeed');
+    },
+  }, {
+    iv: 0.1, // enm_pfb_29 enemy_nscola[passive] deals one tenth of fixed_value_damage each tick.
+    tick(b, e) {
+      if (drain > 0) b.dealDamage({ source: null, target: e, type: 'true', amount: drain * 0.1,
+        calculation: 'resolved', attackType: 'BUFF', noSp: true, tags: ['periodic'] });
+    },
+  }];
+}
+
+// Paladuris' native Run mode pursues a tile at its current movement speed (enm_pfb_29).
+// The 4v4 maps have no 入戏 stage device. Its normal collision ends the pursuit.
+function paladurisTarget(b, e) {
+  const point = e.route.pts?.[e.route.ptIdx];
+  if (!e.moving || !point) return null;
+  const dx = point.x - e.x, dy = point.y - e.y;
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  const sign = Math.sign(horizontal ? dx : dy);
+  if (!sign) return null;
+  const row = Math.round(e.y), col = Math.round(e.x);
+  let nearest = null, best = Infinity;
+  for (const unit of b.allyUnits) {
+    if (unit.isFlying || !canTargetAlly(e, unit, true)) continue;
+    const r = Math.round(unit.y), c = Math.round(unit.x);
+    if (horizontal ? r !== row : c !== col) continue;
+    const ahead = sign * (horizontal ? c - e.x : r - e.y);
+    if (ahead <= 0 || ahead >= best || !straightClear(b.grid, e.x, e.y, { x: c, y: r })) continue;
+    nearest = { r, c }; best = ahead;
+  }
+  return nearest;
+}
+
+function kitPaladuris(ab) {
+  // Older 4v4 builds decoded the season's absent skill vectors as empty. The enemy database
+  // supplies the native defaults. Its Skill_Begin and Skill_End clips last 1 s and 10 frames.
+  const rush = ab.sk.rush ?? { slot: 0, icd: 5, cd: 10 };
+  const end = ab.sk.rushEndNormal ?? { slot: 1 };
+  const scale = T(ab, 'CollideChar.atk_scale_collide') ?? 2;
+  let mark = null, originalRoute = null, readyAt = 0, windupEnd = 0, struck = false;
+  return [{
+    spawn(b) { readyAt = b.time + rush.icd; },
+    tick(b, e) {
+      if (originalRoute) {
+        const target = !struck && areaAllies(b, e, e.x, e.y, 0.45 + ALLY_COLLIDER_RADIUS).find(u => !u.isFlying);
+        let hit = false;
+        if (target) {
+          struck = true;
+          hit = b.dealDamage({ source: e, target, amount: e.s.atk * scale, type: 'phys',
+            applyWay: 'NONE', attackType: 'NORMAL', tags: ['enemyAbility', 'paladurisImpact'] }) > 0;
+        }
+        if (!hit && e.route.legIdx === 0) return;
+        e.route = originalRoute;
+        originalRoute = null;
+        e.route.pts = null; e.route.tailVersion = -1;
+        b.removeBuff(e, 'ab:paladurisRun');
+        castSlot(b, e, end, 10 / 30);
+        b.addBuff(e, { key: 'ab:paladurisEnd', duration: 10 / 30, flags: { noMove: true, disarm: true, unblockable: true } });
+        readyAt = b.time + 10 / 30 + rush.cd;
+        return;
+      }
+      if (mark) {
+        if (e.blockedBy || !canCast(e, false, b)) { mark = null; readyAt = b.time + rush.cd; return; }
+        if (b.time + 1e-9 < windupEnd) return;
+        originalRoute = e.route;
+        e.route = { legs: [{ t: 'move', ...mark }, { t: 'wait', time: b.timeLimit }], legIdx: 0, pts: null, ptIdx: 0, version: -1 };
+        b.addBuff(e, { key: 'ab:paladurisRun', persist: true, flags: { unblockable: true, disarm: true } });
+        mark = null; struck = false;
+        return;
+      }
+      if (b.time + 1e-9 < readyAt || e.blockedBy || e.s.flags.disarm || e.s.flags.noMove || !canCast(e, true, b)) return;
+      mark = paladurisTarget(b, e);
+      if (!mark) return;
+      castSlot(b, e, rush, 1);
+      windupEnd = b.time + 1;
+      b.addBuff(e, { key: 'ab:paladurisStart', duration: 1, flags: { noMove: true, disarm: true } });
+    },
+  }];
+}
+
+// These records are outside the default enemy table.
+export const INVASION_RUSH_KITS = Object.freeze({
+  enemy_1413_mmstck: kitBountyKnightRush,
+  enemy_1413_mmstck_2: kitBountyKnightRush,
+  enemy_1309_mhboar: kitBoar,
+  enemy_1309_mhboar_2: kitBoar,
+  enemy_10146_nscola: kitSodaBottle,
+  enemy_10146_nscola_2: kitSodaBottle,
+  enemy_10163_mnctur_2: kitPaladuris,
+});
 
 /**
  * 萨卡兹悖谬暴虐兵长: blocked only by a blocker with ≥ 3 free block; its first hit also strikes the units around its target
@@ -335,7 +503,7 @@ export const SPECIAL_KITS = Object.freeze({
   enemy_1119_vofsd: kitPrisoner(),                                   // 强壮囚犯 · + RES and regen when freed
   enemy_1121_lifbos: kitPrisoner(true),                              // 重犯 · confined DEF up; first liberation frees every prisoner
   enemy_1121_lifbos_2: kitPrisoner(true),                            // 传奇重犯 · same
-  enemy_1072_dlancer: kitRush,                                       // 萨卡兹穿刺手 · accelerates while walking; first hit after block ×speed
+  enemy_1072_dlancer: kitLancerRush,                                 // 萨卡兹穿刺手 · accelerates while walking; first hit after block ×speed
   enemy_1320_wdrrl_2: kitFirstAoe,                                   // 萨卡兹悖谬暴虐兵长 · block ≥3 only; first attack splashes
   enemy_1302_ymtro_2: (ab) => [blockWeight(4), passengerBus(ab)],    // “越长尘” · block ≥4, carries up to Bus.max_cnt
   enemy_1329_cbshld: kitDefDecay,                                    // 弧光镜卫 · DEF/RES drop with every damage instance

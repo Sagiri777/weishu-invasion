@@ -147,8 +147,7 @@ function recommendedSchedule(gd, operators) {
  */
 const NO_COMMUNITY = Object.freeze({ revision: null, mains: [], pairs: [], builds: [], roles: [] });
 
-export function buildPlaybook(data, { modeId, community = data?.config?.version ? NO_COMMUNITY : COMMUNITY } = {}) {
-  const gd = new GameData(data, modeId);
+export function buildPlaybook(data, { modeId, community = data?.config?.version ? NO_COMMUNITY : COMMUNITY, gd = new GameData(data, modeId) } = {}) {
   const operators = sorted(gd.visibleChess.map(id => {
     const c = gd.chess(id);
     return { id, name: c.name, tier: c.tier, cost: gd.chessPrice(id), sellPrice: gd.sellPrice(id), poolCopies: gd.poolCopies(id), bonds: c.bonds || [], profession: c.profession,

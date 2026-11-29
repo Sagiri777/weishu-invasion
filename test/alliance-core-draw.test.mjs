@@ -7,7 +7,7 @@ import { thresholdsOf } from '../game_ops/server/match/bondsMeta.js';
 import { canPlace, placeClass } from '../game_ops/server/match/board.js';
 import { createRng } from '../game_ops/server/sim/rng.js';
 import { setGameData } from '../game_ops/server/sim/content/support/index.js';
-import { makeMatch } from '../game_ops/test/match/harness.js';
+import { legalTileFor, makeMatch } from '../game_ops/test/match/harness.js';
 import { matchInfoModel, MatchBondRow } from '../game_ops/public/js/ui/matchInfo.js';
 import { BondDisc } from '../game_ops/public/js/ui/components.js';
 import { modeOffBonds } from '../game_ops/public/js/ui/gameLogic/bonds.js';
@@ -91,7 +91,11 @@ test('match info and recruitable stock follow the same draw and setup reroll', (
     assert.equal(discs.filter(node => node.props.disabled && !node.props.cross).length, 5);
     const disabled = new Set(pub.disabledBonds);
     const offInGame = modeOffBonds(mode, pub);
-    assert.deepEqual([...offInGame].sort(), m.staticInactiveBonds);
+    assert.equal(offInGame.size, 0);
+    for (const id of m.staticInactiveBonds) {
+      assert.ok(disabled.has(id));
+      assert.equal(info.stateOf(id), 'drawn');
+    }
     for (const id of m.gd.visibleChess) {
       const rec = raw.chess[id];
       const core = rec.bonds.filter(id => m.gd.bond(id)?.isCore);
@@ -116,6 +120,44 @@ test('match info and recruitable stock follow the same draw and setup reroll', (
   });
   assert.ok(enabled);
   assert.ok(m.order[0].acquireChess(enabled, { silent: true }));
+});
+
+test('Alliance activates a mode-banned add-on with eligible recruits and applies it in battle', (t) => {
+  enableAlliance(t);
+  const h = makeMatch({ mode: 'coop', modeId: 'mode_multi_funny', difficulty: 'FUNNY', data: raw, seed: 2 });
+  t.after(() => h.m.dispose());
+  h.start().toPrep(1, { band: h.m.gd.bandIds()[0] });
+  const m = h.m;
+  const player = h.ps('p_0');
+  const bondId = 'skillfulShip';
+  assert.ok(m.staticInactiveBonds.includes(bondId));
+  const [threshold] = thresholdsOf(m.gd.bond(bondId));
+  const recruits = m.gd.visibleChess.filter(id => m.pool.has(id) && m.gd.chess(id).bonds.includes(bondId));
+  assert.ok(recruits.length >= threshold);
+  for (const [index, id] of recruits.slice(0, threshold).entries()) {
+    const piece = player.acquireChess(id, { silent: true });
+    assert.ok(piece, id);
+    const [row, col] = legalTileFor(m, player, id);
+    assert.deepEqual(m.handle(player.playerId, { t: 'g.move', uid: piece.uid, to: { area: 'board', row, col } }), { ok: true });
+    const state = player.privateView().bonds.find(entry => entry.bondId === bondId);
+    assert.equal(state.count, index + 1);
+    assert.equal(state.active, index + 1 === threshold);
+    assert.equal(state.off, undefined);
+  }
+
+  const watched = m.publicView().players[0].bonds.find(entry => entry.bondId === bondId);
+  assert.equal(watched.active, true);
+  setGameData(raw);
+  t.after(() => setGameData(null));
+  const battle = m._normalBattle(player);
+  battle.start();
+  assert.ok(battle.allyUnits.some(unit => unit.kind === 'op' && unit.hasBuff('bond:skillfulShip')));
+
+  const member = [...player.board.values()].find(piece => recruits.includes(piece.id));
+  const idx = player.hand.findIndex(piece => piece == null);
+  assert.deepEqual(m.handle(player.playerId, { t: 'g.move', uid: member.uid, to: { area: 'hand', idx } }), { ok: true });
+  assert.equal(player.bonds[bondId].count, threshold - 1);
+  assert.equal(player.bonds[bondId].active, false);
 });
 
 test('an undrawn alliance core activates when its recruitable members reach the threshold', (t) => {

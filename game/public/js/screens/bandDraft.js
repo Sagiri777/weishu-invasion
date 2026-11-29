@@ -40,6 +40,7 @@ import { useGameData, BandIcon, RichText, PlayerAvatar, Sprite, Img } from '../u
 import { StepHeader, ExitModal } from '../ui/matchChrome.js';
 import { MatchInfoDialog, matchInfoModel, MatchBondDialog, regulationCoreAbsent } from '../ui/matchInfo.js';
 import { MatchEnemies } from '../ui/matchEnemies.js';
+import { StagePreview, matchStagePreviewProps } from '../ui/stagePreview.js';
 import { actions, act } from '../ui/gameActions.js';
 import { normalizeDraft, sortedPlayers, pregameStepCount, pregameStepIndex } from '../ui/gameLogic.js';
 import { useStore } from '../store.js';
@@ -277,7 +278,7 @@ export function BandDraftScreen({ held = null } = {}) {
 
   const mode = gd.config?.modes?.[pub?.modeId];
   const monster = gd.config?.monsterOnly === true;
-  const offBonds = modeOffBonds(mode); // the bonds this mode never activates (标准: 10 of 23)
+  const offBonds = modeOffBonds(mode, pub);
   const solo = roomSolo || mode?.type === 'SINGLE' || String(pub?.modeId || '').includes('single');
   const bands = useMemo(() => allowedBands(gd.list('bands'), mode?.type || (solo ? 'SINGLE' : 'MULTI')), [gd.ready, mode?.type, solo, data.locale(), data.contentId()]);
   const players = sortedPlayers(pub);
@@ -364,6 +365,7 @@ export function BandDraftScreen({ held = null } = {}) {
   const turnLen = Number(pub?.draft?.turnSeconds) > 0 ? Math.round(pub.draft.turnSeconds) : null;
   // 本局信息: the briefing's blocks (built only while the dialog is open) and the draft's state under it
   const info = infoOpen ? matchInfoModel(pub, { bonds: gd.list('bonds'), chess: gd.chess, mode, priv, diyData: { chess: data.get('chess'), backups: data.get('backups') } }) : null;
+  const preview = infoOpen ? matchStagePreviewProps(pub, gd) : null;
   const infoStatus = infoOpen ? draftInfoStatus({ myPick, pickName: myPick ? gd.band(myPick)?.name : null, myTurn, turnName, secs: turnSecs,
     waiting: !solo && !draft.done }) : null;
 
@@ -503,7 +505,9 @@ export function BandDraftScreen({ held = null } = {}) {
     </main>
     <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
     <${MatchInfoDialog} open=${infoOpen} onClose=${() => setInfoOpen(false)} model=${info} onBond=${setBondId}
-      enemies=${infoOpen ? html`<${MatchEnemies} pub=${pub} gd=${gd} idScope="minfo" />` : null}
+      enemies=${infoOpen ? html`
+        <${MatchEnemies} pub=${pub} gd=${gd} idScope="minfo" />
+        ${preview?.stage ? html`<${StagePreview} ...${preview} />` : null}` : null}
       status=${infoStatus ? html`<span class=${cx('minfo-dlg__turn', `is-${infoStatus.tone}`)}>
         <${Icon} name=${infoStatus.tone === 'mint' ? 'check' : 'hourglass'} />${infoStatus.text}${infoStatus.secs != null ? html`<b class="num">${infoStatus.secs}s</b>` : null}
       </span>` : null} />

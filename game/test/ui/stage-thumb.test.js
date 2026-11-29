@@ -43,6 +43,9 @@ test('choice order is picture, then a 3D render, then cells', () => {
     { kind: 'picture', url: '/x.png', key: `stagePreview/${id}` },
   );
   assert.deepEqual(stagePreviewChoice(listed, id, { webgl2: true }), { kind: 'render', stageId: id, key: `scene/${id}` });
+  assert.deepEqual(stagePreviewChoice({ ...listed, sceneId: null }, id, { webgl2: true }), { kind: 'cells', assumed: true });
+  assert.deepEqual(stagePreviewChoice({ ...listed, sceneId: id }, `arena_${id}`, { webgl2: true }),
+    { kind: 'render', stageId: `arena_${id}`, key: `scene/${id}` });
   assert.deepEqual(stagePreviewChoice(listed, id, { webgl2: false }), { kind: 'cells', assumed: true });
   assert.deepEqual(stagePreviewChoice(listed, id, { webgl2: true, renderer: '2d' }), { kind: 'cells', assumed: true });
   assert.deepEqual(stagePreviewChoice(listed, id, { webgl2: true, renderer: 'fallback' }), { kind: 'cells', assumed: true });

@@ -7,6 +7,7 @@ import { ELEMENT } from '../../constants.js';
 import { canTargetAlly, sortAllyTargets, areaSelectable, auraSelectable } from '../../targeting.js';
 import { hypot } from '../../detmath.js';
 import { applyInvasionOffspring } from '../../battle/invasionEffects.js';
+import { invasionBondValue } from '../../battle/invasionBondValues.js';
 import { invasionOffspringBonds } from '../../battle/invasionBonds.js';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -402,7 +403,7 @@ export function stepToward(u, tx, ty, dist) {
 
 /** Set a 频次 unit's hits (maxHp := hits, full): `n` rounded to a whole count, at least 1. */
 export function setHits(e, n) {
-  const h = Math.max(1, Math.round(n)) + (e.invasionBonds?.tiers?.mon_sub_times ?? 0);
+  const h = Math.max(1, Math.round(n)) + invasionBondValue(e, 'mon_sub_times', 'extraHits');
   e.base.maxHp = h;
   e.markDirty();
   void e.s;

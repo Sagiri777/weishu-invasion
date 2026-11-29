@@ -1,7 +1,6 @@
 // One cached picture of a stage's 3D board for the 规程 briefing map (ui/stagePreview.js).
 //
-// INFO_CHECK renders BriefingScreen only (screens/game.js). MatchScreen, and the live BoardScene
-// under it, is not mounted, so there is no match GL context to snapshot. This builds one offscreen
+// The pregame screens run before MatchScreen mounts the live BoardScene, so there is no match GL context to snapshot. This builds one offscreen
 // BoardScene, draws a single prep frame (no units, no HUD), reads it into a JPEG, and destroy()s
 // the scene — that releases the context (forceContextLoss). loadScenePack / loadBoardPack are the
 // same caches the match uses later, so a briefing that loads a scene warms the match.
@@ -133,10 +132,12 @@ export async function renderStageThumb(stageId, opts) {
   seedThumbAssets(assetsApi, dataApi);
   const stage = opts.stage && opts.stage.id === id ? opts.stage : dataApi.lookup?.('stages', id);
   if (!stage || stage.id !== id) return null;
+  const sceneId = stage.sceneId === undefined ? id : stage.sceneId;
+  if (!sceneId) return null;
   const [THREE, pack, scene] = await Promise.all([
     loadThree(),
     loadBoardPack(assetsApi),
-    loadScenePack(assetsApi, id),
+    loadScenePack(assetsApi, sceneId),
   ]);
   if (!THREE || !pack || !scene) return null;
   const quality = size.quality === 'low' || size.quality === 'high' || size.quality === 'medium' ? size.quality : 'medium';

@@ -662,6 +662,35 @@ describe('render engine in headless Chrome', { skip }, () => {
     assert.ok(c[0] < b[0] && Math.abs(c[0] / c[1] - 900 / 700) < 0.05, `resized to 900×700 aspect (${c})`);
   });
 
+  test('crowded unit textures follow display DPI and quality changes', async () => {
+    const { page, problems } = await open('scene=stress&panel=0&fx=off', 960, 540);
+    const cachedResolution = async (resolution) => {
+      await page.waitForFunction((dpr) => {
+        const v = window.__demo.view;
+        return v.debug.app.renderer.resolution === dpr && v.stats().impostorAtlas.slots > 0;
+      }, { timeout: 30000 }, resolution);
+      return page.evaluate(() => {
+        const resolutions = new Set();
+        for (const v of window.__demo.view.debug.views.values()) {
+          if (v.imp?.slot) resolutions.add(v.imp.slot.page.rt.baseTexture.resolution);
+        }
+        return [...resolutions];
+      });
+    };
+    try {
+      assert.deepEqual(await cachedResolution(1), [1]);
+      await page.setViewport({ width: 960, height: 540, deviceScaleFactor: 2 });
+      assert.deepEqual(await cachedResolution(2), [2]);
+      for (const [quality, resolution] of [['low', 1], ['medium', 1.5], ['high', 2]]) {
+        await page.evaluate((q) => window.__demo.view.setSettings({ quality: q }), quality);
+        assert.deepEqual(await cachedResolution(resolution), [resolution], quality);
+      }
+    } finally {
+      await page.close();
+    }
+    assert.deepEqual(problems, []);
+  });
+
   test('camera flies prep → boss → unite without errors', async () => {
     const { page, problems } = await open('scene=prep&panel=0', 1280, 720);
     await wait(1500);

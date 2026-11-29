@@ -46,6 +46,7 @@
 import { useEffect, useReducer } from '../vendor/hooks.module.js';
 import { applyFileOverlay } from '../../shared/i18nData.js';
 import { canonicalLang } from '../../shared/i18nPacks.js';
+import { balancedBackups, balancedUnitRecord } from '../../shared/unitBalance.js';
 import { monsterLeaderBands } from '../../shared/monsterLeaders.js';
 
 /** Known data files (name → URL basename). Unknown names are allowed too (`/data/<name>.json`). */
@@ -166,6 +167,33 @@ export function createDataStore(opts = {}) {
   const localized = new Map();
   /** name → the view `get` shows the file through (setView; the art manifest with the cosmetic plugins) */
   const views = new Map();
+  let unitBalance = null, unitBalanceKey = '';
+  let invasionBondView = null, invasionBondKey = '';
+  const balancedFiles = new Map();
+
+  // A match may tune the bodies shown by the shop, hand and detail cards. Simulators still load the original
+  // checked files through getRaw and apply exactly the snapshot belonging to the BattleSpec they are replaying.
+  function balancedFile(name, source) {
+    if (!source) return null;
+    const bonds = name === 'bonds' && invasionBondView;
+    if (!bonds && (!unitBalance || (name !== 'chess' && name !== 'backups'))) return null;
+    const old = balancedFiles.get(name);
+    if (old?.source === source) return old;
+    let value;
+    if (bonds) {
+      value = { ...source };
+      for (const [id, changes] of Object.entries(bonds)) if (source[id]) value[id] = { ...source[id], ...changes };
+    } else if (name === 'backups') value = balancedBackups(source, unitBalance.forms);
+    else {
+      value = { ...source };
+      for (const [id, deltas] of Object.entries(unitBalance.records ?? {})) {
+        if (source[id]) value[id] = balancedUnitRecord(source[id], deltas);
+      }
+    }
+    const file = { source, value, index: null };
+    balancedFiles.set(name, file);
+    return file;
+  }
   /**
    * The content set the files come from (setContent: `values` name → JSON, `overlay(lang)` → a language's game texts or
    * null), or null: the files at `base`.
@@ -322,7 +350,8 @@ export function createDataStore(opts = {}) {
       const enemies = localizedEntry('enemies')?.value ?? entries.get('enemies')?.value ?? {};
       return buildIndex(name, monsterLeaderBands(bands, enemies, config.economy?.defaultStartLp));
     }
-    const l = localizedEntry(name);
+    const localized = localizedEntry(name);
+    const l = balancedFile(name, localized?.value ?? e.value) ?? localized;
     if (l) {
       if (!l.index) l.index = buildIndex(name, l.value);
       return l.index;
@@ -423,12 +452,31 @@ export function createDataStore(opts = {}) {
     loadAll: (...names) => Promise.all(names.flat().map(load)),
     /** JSON of a loaded file in the current locale, through its view (setView); null when missing / not loaded yet. */
     get: (name) => {
-      const v = localizedEntry(name)?.value ?? entries.get(name)?.value ?? null;
+      const source = localizedEntry(name)?.value ?? entries.get(name)?.value ?? null;
+      const v = balancedFile(name, source)?.value ?? source;
       const view = views.get(name);
       return view && v != null ? view(v) : v;
     },
     /** The file exactly as downloaded (Chinese texts), whatever the locale. */
     getRaw: (name) => entries.get(name)?.value ?? null,
+    setInvasionBondView(records, revisionKey) {
+      const key = records ? revisionKey : '';
+      if (key === invasionBondKey) return;
+      invasionBondView = records ?? null;
+      invasionBondKey = key;
+      balancedFiles.delete('bonds');
+      notify('bonds');
+    },
+    unitBalanceKey: () => unitBalanceKey,
+    setUnitBalance(balance, revisionKey) {
+      const key = balance ? revisionKey : '';
+      if (key === unitBalanceKey) return;
+      unitBalance = balance ?? null;
+      unitBalanceKey = key;
+      balancedFiles.clear();
+      notify('chess');
+      notify('backups');
+    },
     /** 'idle' | 'loading' | 'ready' | 'missing' */
     status: (name) => entries.get(name)?.status ?? 'idle',
     /** Record by id from a loaded file (null when unknown / not loaded). */

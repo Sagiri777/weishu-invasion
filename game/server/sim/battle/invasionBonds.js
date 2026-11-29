@@ -9,7 +9,9 @@ export function invasionOffspringBonds(parent, kind) {
   if (!original) return null;
   const members = (original.members ?? []).filter(id => inheritedBonds.has(id));
   const tiers = Object.fromEntries(Object.entries(original.tiers ?? {}).filter(([id]) => inheritedBonds.has(id)));
-  return { seat: original.seat, species: original.species, gate: original.gate, members, tiers, offspring: true, offspringKind: kind };
+  const values = Object.fromEntries(Object.entries(original.values ?? {}).filter(([id]) => inheritedBonds.has(id)));
+  return { seat: original.seat, species: original.species, gate: original.gate, members, tiers, offspring: true, offspringKind: kind,
+    ...(Object.keys(values).length ? { values } : {}) };
 }
 
 export function installInvasionBonds(battle, enemy) {

@@ -881,7 +881,7 @@ export function createAssets(options) {
   const layers = opts.cosmetics && typeof opts.cosmetics.apply === 'function' ? opts.cosmetics : null;
   const url = opts.url || '/data/assets.json';
   const localUrl = opts.localUrl || '/data/local-assets.json';
-  let localPromise = isObj(opts.localManifest) ? Promise.resolve(opts.localManifest) : null;
+  let localPromise = null;
   let localManifest = isObj(opts.localManifest) ? opts.localManifest : null;
   const doFetch = opts.fetch || ((...a) => globalThis.fetch(...a));
   let manifest = isObj(opts.manifest) ? opts.manifest : null;
@@ -1018,18 +1018,25 @@ export function createAssets(options) {
     return e.promise;
   }
 
-  /** Optional local-client art manifest (null when absent: every consumer falls back). Fetched once (or seeded). */
-  function local() {
+  function adoptLocal(lm) {
+    if (!isObj(lm) || !isObj(lm.groups)) return false;
+    if (localManifest && (localManifest.source !== 'none' || lm.source === 'none')) return false;
+    localManifest = lm;
+    notify('local');
+    return true;
+  }
+
+  /** Real manifests stay cached; a new board can recheck the base-only server's empty response after art is installed. */
+  function local({ retryMissing = false } = {}) {
+    if (localManifest && (!retryMissing || localManifest.source !== 'none')) return Promise.resolve(localManifest);
     if (!localPromise) {
       localPromise = (async () => {
         try {
           const res = await doFetch(localUrl, { cache: 'no-cache' });
-          if (!res || !res.ok) return localManifest;
-          const json = await res.json();
-          if (!localManifest && isObj(json) && isObj(json.groups)) { localManifest = json; notify('local'); }
+          if (res?.ok) adoptLocal(await res.json());
         } catch { /* optional art: absent */ }
         return localManifest;
-      })();
+      })().finally(() => { localPromise = null; });
     }
     return localPromise;
   }
@@ -1046,13 +1053,7 @@ export function createAssets(options) {
      */
     seed: (mf) => adopt(mf),
     /** The same for the optional local-client manifest (data.js 'local'; `{ groups }`), unless one is known. */
-    seedLocal(lm) {
-      if (localManifest || !isObj(lm) || !isObj(lm.groups)) return false;
-      localManifest = lm;
-      localPromise = Promise.resolve(lm);
-      notify('local');
-      return true;
-    },
+    seedLocal: adoptLocal,
     /** `fn('manifest' | 'local')` when a manifest arrives (seeded or fetched, also late); returns the unsubscribe. */
     onChange(fn) {
       if (typeof fn !== 'function') return () => {};

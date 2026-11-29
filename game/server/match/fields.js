@@ -35,6 +35,7 @@ import { TICK, SNAPSHOT_EVERY } from '../sim/constants.js';
 import { layerGainRoom } from '../../shared/constants.js';
 import { uniteLeft } from '../sim/spec.js';
 import { sameSpawnStats } from '../sim/spawnStats.js';
+import { invasionSpecialCoins } from '../sim/battle/invasionBondsMinor.js';
 import { diyTokenOwner, diyRecordOf } from '../../shared/diy.js';
 import { requiresTraitLayerAuthority } from './operatorTraits.js';
 
@@ -658,7 +659,7 @@ export function specBounds(spec, gd = null) {
     keySourceCounts.set(ks, (keySourceCounts.get(ks) || 0) + n);
     if (s.countInTotal === false || s.tag === 'boss' || s.tag === 'part') uncountedKeys.add(s.enemyKey);
     const coins = Math.max(Number(s.bounty && s.bounty.coins) || 0, Number(s.mods && s.mods.bountyCoins) || 0);
-    if (coins > 0) bountyCoins += coins * n;
+    bountyCoins += (coins + invasionSpecialCoins(s.invasionBonds)) * n;
     if (typeof s.sourcePlayerId === 'string') sources.add(s.sourcePlayerId);
   }
   const derived = new Set();
@@ -878,6 +879,7 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
         const lpr = finiteIn(l.lpr, 0, 1000) ? l.lpr : 1;
         const e = { enemyKey: key, mods, lpr, sourcePlayerId, tag: src ? (src.tag ?? null) : (typeof l.tag === 'string' ? l.tag : null), counted, spawned: true };
         if (src?.stats) e.stats = { ...src.stats }; // authoritative schedule, never client values
+        if (match?.invasionBonds) e.invasionBonds = { ...match.invasionBonds };
         if (keepRuntime) e.uniteRuntime = true; // stored only after the derived take succeeded, and only for a 联防 spec
         if (l.boss) e.boss = true;
         leaked.push(e);

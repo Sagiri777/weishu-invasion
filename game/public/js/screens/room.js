@@ -115,11 +115,15 @@ export function roomFacts(room, myId) {
   const loadsContent = needsContent(room);
   const contentReady = !loadsContent || humans.every((s) => s.content === 'ready');
   const campReady = !room?.campRoom || room.campRoom.ready;
+  const teams = room?.campRoom?.teams;
+  const opsCount = teams?.ops?.filter(Boolean).length ?? 0;
+  const campBalanced = opsCount > 0 && opsCount === teams?.monster?.filter(Boolean).length;
   return {
     seats, occupied, humans, mine, isHost, readyHumans, isReady,
     emptySeats: seats.filter((s) => !s).length,
     canStart: isHost && campReady && othersReady && !!mine && contentReady && (!room?.content?.trusted || humans.every(s => room.content.trusted.consent[s.seat])),
     othersReady,
+    campBalanced,
     modded,
     needsContent: loadsContent,
     // another official version (its seat tags and texts; a gameplay plugin room keeps the plugins' words)
@@ -560,6 +564,7 @@ export function RoomScreen() {
   const online = conn.status === 'online';
   const coop = room.mode !== 'solo';
   const facts = roomFacts(room, me.playerId);
+  const campWait = room.campRoom && !facts.campBalanced ? t('等待双方入座人数相同') : null;
   const myReady = !!facts.mine?.ready;
   // a laddered room (规程's solo) shows its official mode (规程等级 n · AC-SP-n) instead of the difficulty
   const info = room.modeId ? modeInfo(room.modeId) : difficultyInfo(room.mode, room.difficulty);
@@ -649,7 +654,7 @@ export function RoomScreen() {
     : facts.isHost
       ? facts.canStart
         ? html`<span class="t-mint">${t('*同盟人数达标，准许进入模拟')}</span>`
-        : html`<span class="t-lo">${room.campRoom ? t('等待双方各四席就绪') : t('等待所有博士准备就绪')}</span>`
+        : html`<span class="t-lo">${campWait ?? t('等待所有博士准备就绪')}</span>`
       : myReady
         ? html`<span class="t-mint">${t('已就绪 · 等待创建者开始模拟')}</span>`
         : html`<span class="t-lo">${t('准备就绪后，创建者即可开始模拟')}</span>`;
@@ -824,7 +829,7 @@ export function RoomScreen() {
       </div>
       <div class="room-bar__right rs-foot__right">
         ${facts.isHost
-          ? html`<${Tooltip} text=${facts.canStart ? null : vote ? t('切换版本投票进行中，请等投票结束') : !facts.contentReady ? (facts.versionRoom ? t('仍有博士未载入「{version}」的数据', { version: versionLabel(curVersion) }) : t('仍有博士未载入房间的插件内容')) : room.campRoom ? t('等待双方各四席就绪') : t('仍有博士未准备就绪')}>
+          ? html`<${Tooltip} text=${facts.canStart ? null : vote ? t('切换版本投票进行中，请等投票结束') : !facts.contentReady ? (facts.versionRoom ? t('仍有博士未载入「{version}」的数据', { version: versionLabel(curVersion) }) : t('仍有博士未载入房间的插件内容')) : campWait ?? t('仍有博士未准备就绪')}>
               <${GoButton} label=${t('开始模拟')} loading=${busy === 'start'} disabled=${!facts.canStart || !online || busy === 'start' || !!vote} onClick=${start} />
             <//>`
           : facts.spectating

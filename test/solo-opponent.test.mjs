@@ -91,6 +91,34 @@ test('solo AI buys and deploys real units in both camps, preserving its board be
   }
 });
 
+test('the private regulation defender uses its own bond data beside the default engine', () => {
+  const version = 'act3autochess@V3_1';
+  const owner = monsterMatch({ mode: 'solo', data: getMonsterData(version), modeId: 'mode_single_6' });
+  owner.m.version = version;
+  const ai = new SoloOpponent(owner.m, 'ops');
+  try {
+    const m = ai.prepare(1);
+    const [player] = m.order;
+    const members = m.gd.bond('ursusShip').members.filter(id => m.gd.chess(id).position === 'MELEE').slice(0, 3);
+    assert.equal(members.length, 3);
+    const tiles = [...player.deployMap()].filter(([, kind]) => kind === 'melee');
+    player.board.clear();
+    for (const [i, id] of members.entries()) player.board.set(tiles[i][0], player.newPiece('chess', id));
+    player.recompute();
+    assert.equal(player.bondsView().ursusShip.count, 3);
+    assert.equal(player.bondsView().ursusShip.active, true);
+
+    const battle = ai.operatorBattle(1, { spawns: [{ enemyKey: 'enemy_1001_1', time: 1, preview: { gate: 'upper' } }] });
+    battle.start();
+    const units = battle.allyUnits.filter(u => u.kind === 'op' && u.def.bonds.includes('ursusShip'));
+    assert.equal(units.length, 3);
+    for (const u of units) {
+      assert.ok(u.findBuff('bond:ursus'), u.defId);
+      assert.ok(Math.abs(u.s.maxHp - u.base.maxHp * u.cultMul.hp * 1.1) < 1e-6, u.defId);
+    }
+  } finally { ai.dispose(); owner.m.dispose(); }
+});
+
 test('渡桥 AI buys and deploys an operator before spending gold on its refresh', () => {
   const version = 'act3autochess@V3_1';
   const h = monsterMatch({ mode: 'solo', seed: 4, modeId: 'mode_single_6', data: getMonsterData(version) });
@@ -194,6 +222,9 @@ test('solo Alliance settlement awards both bonuses when the AI wave is held', ()
     h.m.settle(null, null);
     assert.equal(defender.pendingFunds, 2);
     assert.equal(invader.pendingFunds, 0);
+    const funds = defender.funds;
+    defender.startRound(2);
+    assert.equal(defender.funds - funds, defender.gd.income(2) + 2);
   } finally {
     h.m.dispose();
     if (before === undefined) delete process.env.OPS_MODE;

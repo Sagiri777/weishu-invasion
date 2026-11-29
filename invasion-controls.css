@@ -1,0 +1,148 @@
+html[data-camp="monster"], .rs-camp--monster, .gm__bonds[data-bond-camp="monster"] {
+  --invasion-ink: #fff4eb;
+  --invasion-red: #ab3733;
+  --invasion-edge: #cab5aa;
+  --invasion-surface: #401e1b;
+  --invasion-panel: repeating-linear-gradient(135deg, #ffffff09 0 1px, transparent 1px 4px), linear-gradient(155deg, #912d29, var(--invasion-red) 50%, #76231f);
+  --invasion-frame: inset 0 0 0 1px var(--invasion-edge), inset 0 0 0 2px #24110d55;
+}
+html[data-camp="monster"] {
+  --invasion-plate-filter: url("/css/invasion-tone.svg#brick");
+  --text-on-mint: var(--invasion-ink);
+  --mint-400: var(--invasion-ink);
+  --mint-500: var(--invasion-red);
+  --mint-600: #bf5045;
+  --mint-700: #882f29;
+}
+.rs.rs--4v4 .rs-camp--monster {
+  --camp-ink: var(--invasion-ink);
+  --camp-line: var(--invasion-red);
+  --camp-border: #975f53;
+  --camp-surface: var(--invasion-surface);
+  --camp-strong: var(--invasion-ink);
+}
+.rs.rs--4v4 .rs-camp--monster :is(.rseat__invite, .rseat__add, .rseat__kick) {
+  background: var(--invasion-panel);
+  border-color: var(--invasion-edge);
+  box-shadow: var(--invasion-frame);
+}
+.rs.rs--4v4 .rs-camp--monster :is(.rseat__invite, .rseat__add, .rseat__kick):hover:not(:disabled) {
+  background: var(--invasion-panel);
+  filter: brightness(1.1);
+}
+/* !important deliberately overrides optional terminal-pack and generated skin paint only. */
+html[data-camp="monster"] :is(button, .btn, [role="button"]):not(.camp-card):not(.bond):not(.dband):not(:where(.lobby-hub *, .rs-camp--ops *, .rs-camp :is(.rseat__invite, .rseat__add, .rseat__kick))) {
+  color: var(--invasion-ink) !important;
+  text-shadow: 0 1px 2px #290d09;
+}
+html[data-camp="monster"] :is(.btn, .proto-start, .readybtn, .toolbtn, .gtop__iconbtn, .enemybtn, .funds__collapse, .shopfold, .lvcard, .draft-confirm):not(:where(.lobby-hub *, .rs-camp--ops *, .rs-camp .rseat__add)) {
+  background: var(--invasion-panel) !important;
+  border-color: var(--invasion-edge) !important;
+  box-shadow: var(--invasion-frame) !important;
+}
+html[data-camp="monster"] :is(.btn, .proto-start, .readybtn, .toolbtn, .lvcard):hover:not(:disabled):not(:where(.lobby-hub *, .rs-camp--ops *, .rs-camp .rseat__add)) {
+  box-shadow: var(--invasion-frame), 0 0 .12rem #e4977680 !important;
+}
+html[data-camp="monster"] :is(button, .btn):disabled:not(:where(.lobby-hub *, .rs-camp--ops *, .rs-camp :is(.rseat__add, .rseat__kick))) { color: #d4c1c1 !important; opacity: .65; }
+html[data-camp="monster"] :is(.proto-start__label, .toolbtn__lbl, .readybtn__label, .rup__txt, .rup__tip, .funds__collapse, .scard__name, .scard__bond, .scard__class) { color: var(--invasion-ink) !important; }
+html[data-official-ui][data-camp="monster"] .ally-card__bar::before {
+  filter: var(--invasion-plate-filter) brightness(1.35);
+}
+html[data-camp="monster"] .readybtn.readybtn--pf {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html[data-camp="monster"] :is(.pf--hud, .pf--cd, .pf--ready) .pf__g {
+  filter: var(--invasion-plate-filter) !important;
+}
+html[data-camp="monster"] :is(.pf--hud, .pf--cd, .pf--ready) .pf__t {
+  filter: grayscale(1) brightness(2.3) !important; color: var(--invasion-ink) !important;
+}
+html[data-camp="monster"] :is(.scard__namebar, .shopbar--reg .lvcard) {
+  background: var(--invasion-panel) !important; border: 1px solid var(--invasion-edge) !important;
+}
+html[data-camp="monster"] .scard.scard--reg {
+  background-color: var(--invasion-surface) !important;
+  background-blend-mode: normal, luminosity;
+}
+html[data-camp="monster"] .funds.funds--reg {
+  background-color: var(--invasion-surface) !important;
+  background-blend-mode: luminosity;
+}
+html[data-camp="monster"] .shopbar--reg :is(.toolbtn__img, .toolbtn__ticon) { filter: grayscale(1) brightness(2); }
+
+html[data-camp="monster"] button:where(:not(.lobby-hub *, .rs-camp--ops *, .camp-card, .bond, .dband, .scard, .theme-card, .sbtn--ghost, .rs-camp :is(.rseat__invite, .rseat__add, .rseat__kick),
+  html[data-official-ui] :is(.ally-card--create, .ally-card__bar--join))) {
+  background-color: var(--invasion-surface) !important;
+}
+html[data-camp="monster"] :is(.btn, .proto-start, .toolbtn):not(:where(.lobby-hub *, .rs-camp--ops *, .rs-camp .rseat__add)) :is(.btn__label, .btn__icon, .proto-start__label, .toolbtn__lbl) { color: var(--invasion-ink) !important; }
+html[data-camp="monster"] .lvcard { border-image: none !important; }
+html[data-camp="monster"] .shopbar--reg .scard__namebar { color: var(--invasion-ink) !important; }
+
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] :is(.toolbtn--amber, .toolbtn--ice, .lvcard.lvcard--up) {
+  background: var(--invasion-shop-plate, none) center / 100% 100% no-repeat !important;
+  background-color: var(--invasion-red) !important;
+  background-blend-mode: luminosity;
+  box-shadow: var(--invasion-frame) !important;
+  border: 0 !important;
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .toolbtn--amber {
+  --invasion-shop-plate: var(--sp-img-shop_refresh, var(--reg-refresh, none));
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .toolbtn--amber:disabled {
+  --invasion-shop-plate: var(--sp-img-shop_refresh_lock, var(--reg-refresh-lock, var(--reg-refresh, none)));
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .toolbtn--ice {
+  --invasion-shop-plate: var(--sp-img-shop_frozen, var(--reg-frozen, none));
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .toolbtn--ice.is-on {
+  --invasion-shop-plate: var(--sp-img-shop_frozen_on, var(--reg-frozen-on, var(--reg-frozen, none)));
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .toolbtn--ice:disabled {
+  --invasion-shop-plate: var(--sp-img-shop_frozen_lock, var(--reg-frozen-lock, var(--reg-frozen, none)));
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .lvcard.lvcard--up {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+html[data-camp="monster"] .shopbar--reg[data-reg-theme] .lvcard--up .rup__l:not(.rup__nimg) {
+  filter: var(--invasion-plate-filter);
+}
+
+html[data-camp="monster"] :is(.settle__next, .sbtn--primary) { background-color: transparent !important; }
+html[data-camp="monster"] :is(.settle__next, .sbtn--primary) img.settle__btnbg {
+  filter: var(--invasion-plate-filter);
+}
+
+.gm__bonds[data-bond-camp="monster"] {
+  --mint-400: var(--invasion-ink);
+  --mint-500: var(--invasion-red);
+  --mint-700: #882f29;
+}
+
+@scope (:is(html[data-camp="monster"], .gm__bonds[data-bond-camp="monster"])) to (.gm__bonds[data-bond-camp="ops"]) {
+.bond__ring circle.on { filter: drop-shadow(0 0 2px rgba(212, 80, 92, .8)); }
+.bond .bond__core {
+  width: 110%; height: 110%; border-radius: 50%;
+  background: repeating-linear-gradient(0deg, #0e040633 0 2px, transparent 2px 4px), radial-gradient(circle, #403430 0%, #2c221e 49%, #211917 61%, #6b504566 64%, transparent 71%) !important;
+  box-shadow: none !important;
+}
+.bond .bond__icon {
+  width: 58%; height: 58%;
+}
+.bond .bond__icon:not([src*="-etched-"]) {
+  filter: brightness(0) invert(1) !important;
+}
+.bond .bond__icon[src*="-etched-"] { width: 72%; height: 72%; }
+.bond .bond__glyph { color: var(--invasion-ink) !important; }
+.bond :is(.bond__icon, .bond__glyph) { opacity: .46; }
+.bond.is-active:not(.is-disabled) .bond__core {
+  background: repeating-linear-gradient(0deg, #10040626 0 2px, transparent 2px 4px), radial-gradient(circle, var(--invasion-red) 0%, #7d2a24 42%, #501d18 57%, var(--invasion-edge) 61%, #c85c4940 66%, transparent 73%) !important;
+  filter: drop-shadow(0 0 .09rem #e17257) !important;
+}
+.bond.is-active:not(.is-disabled) :is(.bond__icon, .bond__glyph) { opacity: 1; }
+.bond.is-disabled .bond__core { filter: grayscale(1) brightness(.7) !important; }
+.bond .bond__name { color: #eadfdf !important; }
+}
+img[src*="/ui/invasion-bonds/"][src*="-etched-"] { filter: none !important; }
+html[data-camp="monster"] .bglyph img { filter: none !important; }

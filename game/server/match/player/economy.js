@@ -10,6 +10,7 @@ import { freeSlot } from '../board.js';
 import { computeBonds } from '../bondsMeta.js';
 import { OK, fail } from './common.js';
 import { syncCommand } from '../bandCommands.js';
+import { syncMatchEconomy } from '../../../../bridge/balance-economy.js';
 
 export class PlayerEconomy {
   addFunds(n, { reason = '' } = {}) {
@@ -226,6 +227,7 @@ export class PlayerEconomy {
    */
   buy(slotIdx) {
     const g = this._gate(); if (g) return g;
+    syncMatchEconomy(this.m);
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= this.shop.slots.length) return fail(ERR.BAD_TARGET);
     const slot = this.shop.slots[slotIdx];
     if (!slot) return fail(ERR.BAD_TARGET);
@@ -264,6 +266,7 @@ export class PlayerEconomy {
 
   refresh() {
     const g = this._gate(); if (g) return g;
+    syncMatchEconomy(this.m);
     const free = this.shop.freeRefreshes > 0;
     const price = free ? 0 : this.gd.refreshPrice;
     if (!free && this.funds < price) return fail(ERR.NO_FUNDS);
@@ -295,10 +298,12 @@ export class PlayerEconomy {
     if (this.m.test === true && this._testShopNext) return fail(ERR.WRONG_PHASE);
     const g = this._gate(); if (g) return g;
     if (this.shop.level >= this.gd.maxShopLevel) return fail(ERR.MAX_LEVEL);
+    syncMatchEconomy(this.m);
     const price = Math.max(0, this.shop.upgradePrice);
     if (this.funds < price) return fail(ERR.NO_FUNDS);
     this.spend(price);
     this.shop.level++;
+    this.shop.upgradeDiscount = 0;
     this.shop.upgradePrice = this.gd.upgradeBase(this.shop.level) ?? 0;
     this._openLevelSlots();
     this.m.tickerFor('SHOP_LEVEL', [this.name, String(this.shop.level)], { playerId: this.playerId, param: String(this.shop.level) });

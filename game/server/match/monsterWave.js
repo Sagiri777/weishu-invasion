@@ -11,9 +11,12 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { OPERATOR_GATES } from '../../../bridge/gates.js';
+import { enemyKeyOfChess } from '../../../bridge/monster-identity.js';
+import { preparationStats } from '../sim/spawnStats.js';
 import { MOVE_SCALE } from '../sim/constants.js';
 import { COMBAT_TIME_SCALE } from './gamedata.js';
 import { monsterSpawnInterval, sizeMonsterLineup } from './monsterUnits.js';
+import { scaleInvasionRound } from './monsterBonuses.js';
 
 const ALLIANCE_FIRST_SPAWN = 1.2;
 const ALLIANCE_INTERVAL_SCALE = 3;
@@ -67,16 +70,7 @@ export const MONSTER_ROUTES = Object.freeze([
   Object.freeze({ motion: 'WALK', start: [13, 7], end: [13, 3], checkpoints: [[13, 5]] }),
 ]);
 
-/** Resolve a card to its battle enemy, including native elite variants. */
-export function enemyKeyOfChess(chessId, gd = null) {
-  const s = String(chessId || '');
-  if (!s.startsWith('chess_mon_')) return null;
-  const base = s.slice('chess_mon_'.length).replace(/_b$/, '');
-  const assets = gd?.chess?.(s)?.assets;
-  const variant = assets?.avatar;
-  if (s.endsWith('_b') && typeof variant === 'string' && variant.startsWith(base + '_') && gd.enemy?.(variant)) return variant;
-  return assets?.spine || base;
-}
+export { enemyKeyOfChess };
 
 /** Group deployments by their nearest gate's distance and retain the gate index for both maps. */
 export function rankLineup(lineup, gates) {
@@ -102,15 +96,17 @@ export function rankLineup(lineup, gates) {
  * @param {object} base buildNormalWave 的结果（routes / timeLimit / overrides 等继续沿用）
  * @param {Array<{r:number,c:number,chessId:string}>} lineup
  * @param {object|null} gd
- * @param {string[]} disabledBonds
+ * @param {number|null} round
+ * @param {object} [roundFactors]
+ * @param {object} [bondOverrides] the attacker's locked settings for a running round
  * @returns {object} 新的 wave
  */
-export function waveFromLineup(base, lineup, gd = null, disabledBonds = []) {
+export function waveFromLineup(base, lineup, gd = null, round = null, roundFactors, bondOverrides) {
   // 分批仍按备战棋盘的红门距离；两端保持上门对应上门、下门对应下门。
   const penGates = MONSTER_GATES.map(([r, c]) => ({ r, c }));
   const gates = OPERATOR_GATES.map(([r, c]) => ({ r, c }));
   const routes = (base.routes || []).slice();
-  const ranked = sizeMonsterLineup(rankLineup(lineup, penGates), gd, disabledBonds);
+  const ranked = sizeMonsterLineup(rankLineup(lineup, penGates), gd, bondOverrides);
 
   const spawns = [];
   for (const p of ranked) {
@@ -123,10 +119,11 @@ export function waveFromLineup(base, lineup, gd = null, disabledBonds = []) {
       routes.push({ motion: 'WALK', start: [g.r, g.c], end: [9, 2], checkpoints: [] });
       routeIndex = routes.length - 1;
     }
+    const stats = round == null ? p.stats : scaleInvasionRound(p.stats ?? preparationStats(gd?.chess(p.chessId)?.stats), round, p.invasionBonds, roundFactors);
     spawns.push({
-      time: gateEntryTime(p.dist, p.stats?.moveSpeed ?? gd?.chess(p.chessId)?.stats?.moveSpeed),
+      time: gateEntryTime(p.dist, stats?.moveSpeed ?? gd?.chess(p.chessId)?.stats?.moveSpeed),
       enemyKey,
-      ...(p.stats ? { stats: { ...p.stats } } : {}),
+      ...(stats ? { stats: { ...stats } } : {}),
       routeIndex,
       pos: [g.r, g.c],
       count: p.count,
@@ -136,7 +133,7 @@ export function waveFromLineup(base, lineup, gd = null, disabledBonds = []) {
       mods: { hpMul: 1, atkMul: 1, speedMul: 1, slot: 'N' },
       actionIndex: 0,
       preview: { gate: gi === 0 ? 'upper' : 'lower', start: [g.r, g.c], fly: false, elite: false, boss: false },
-      lineup: { r: p.r, c: p.c, batch: p.batch },
+      lineup: { r: p.r, c: p.c, batch: p.batch, ...(Number.isInteger(p.uid) ? { uid: p.uid } : {}) },
     });
   }
   return { ...base, pick: null, spawns: allianceSpawnSchedule(spawns, gd?.combatTimeScale), routes, actions: [] };

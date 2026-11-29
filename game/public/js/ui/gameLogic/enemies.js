@@ -19,8 +19,10 @@ export function groupEnemies(list, getEnemy = () => null) {
   for (const e of Array.isArray(list) ? list : []) {
     if (!isObj(e) || typeof e.enemyKey !== 'string') continue;
     const tag = typeof e.tag === 'string' ? e.tag : null;
-    const k = `${e.enemyKey}|${tag}`;
-    const cur = map.get(k) || { enemyKey: e.enemyKey, tag, count: 0 };
+    const group = `${e.enemyKey}|${tag}`;
+    const k = e.stats ? group + '|' + JSON.stringify(e.stats) : group;
+    const cur = map.get(k) || { enemyKey: e.enemyKey, tag, count: 0,
+      ...(e.stats ? { stats: e.stats } : {}), ...(Number.isInteger(e.sourceUid) ? { sourceUid: e.sourceUid } : {}) };
     cur.count += Number.isFinite(e.count) && e.count > 0 ? e.count : 1;
     map.set(k, cur);
   }
@@ -66,7 +68,8 @@ export function penPlacement(entries, opts = {}) {
     const key = `${f.row},${f.col}`;
     const slot = perTile.get(key) || 0;
     perTile.set(key, slot + 1);
-    return { enemyKey: f.enemyKey, gate: f.zone === 'upper' ? 'upper' : 'lower', row: f.row, col: f.col, slot, fly: !!f.fly, elite: !!f.elite, boss: !!f.boss, k };
+    return { enemyKey: f.enemyKey, gate: f.zone === 'upper' ? 'upper' : 'lower', row: f.row, col: f.col, slot, fly: !!f.fly, elite: !!f.elite, boss: !!f.boss, k,
+      ...(f.stats ? { stats: f.stats } : {}), ...(Number.isInteger(f.sourceUid) ? { sourceUid: f.sourceUid } : {}) };
   });
 }
 

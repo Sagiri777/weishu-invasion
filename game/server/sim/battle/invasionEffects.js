@@ -14,6 +14,17 @@ function stateOf(battle) {
   return state;
 }
 
+/** A tile field extends in the four cardinal directions, measured in grid steps. */
+export function drawInvasionZone(battle, row, col, radius, markerSize, duration, kind) {
+  for (let dy = -radius; dy <= radius; dy++) {
+    const span = radius - Math.abs(dy);
+    for (let dx = -span; dx <= span; dx++) {
+      const y = row + dy, x = col + dx;
+      if (battle.grid.inRect(y, x)) battle.fx('zone', { x, y, r: markerSize, dur: duration, kind });
+    }
+  }
+}
+
 const inLane = (battle, enemy) => battle.kind === 'normal' && !!enemy?.sourcePlayerId;
 const isOperator = target => target?.kind === 'op' && target.alive && target.deployed;
 

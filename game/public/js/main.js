@@ -309,6 +309,12 @@ function wireNet() {
 
   // Entering (title → lobby) while already online also needs the deep-link join.
   store.subscribe((s, prev) => {
+    if (s.match?.public !== prev.match?.public) {
+      const pub = s.match?.public;
+      const revision = `${pub?.version ?? ''}/${pub?.balanceRevision ?? ''}`;
+      data.setUnitBalance(pub?.unitBalance, revision);
+      data.setInvasionBondView(pub?.invasionBondView, `${pub?.version ?? ''}/${pub?.invasionBondRevision ?? ''}`);
+    }
     if (s.session.entered && !prev.session.entered) schedulePendingJoin();
     // in a room (co-op or solo, also a resumed one) a match is near: its data starts downloading
     if (s.room && !prev.room) warmGameData();

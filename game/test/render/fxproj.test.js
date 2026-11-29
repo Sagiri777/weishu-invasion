@@ -416,9 +416,15 @@ describe('fx placement, quality, melee, skill', () => {
     assert.ok(fx.rings.length && fx.rings.every((r) => r.x === 6 && r.y === 11), 'drawn where it happens');
   });
 
-  test("quality 'low' and a heavy load skip the cosmetic particles, not the shots", () => {
+  test('adaptive load and low quality retain shots while reducing cosmetic particles', () => {
     const a = unit(1, 3, 10), b = unit(2, 8, 10, { isEnemy: true });
-    for (const [opts, cosmetic] of [[{ quality: 'high' }, true], [{ quality: 'low' }, false], [{ quality: 'high', load: 2 }, false]]) {
+    const cases = [
+      [{ quality: 'high' }, true],
+      [{ quality: 'low' }, false],
+      [{ quality: 'high', load: 1 }, false],
+      [{ quality: 'high', load: 2 }, false],
+    ];
+    for (const [opts, cosmetic] of cases) {
       const { fx } = makeFx({ ...opts, views: [a, b] });
       fx.attack(a, b, 'bolt');
       fx.attack(a, b, 'arrow');

@@ -5,9 +5,10 @@
 // the first legal slots of each tier, in data order, up to the cap.
 
 import { useState } from '../../vendor/hooks.module.js';
-import { html, Button, TierChip } from '../ui/components.js';
+import { html, Button, Icon, TierChip } from '../ui/components.js';
 import { useGameData, OperatorImage, BondGlyph } from '../ui/gameComponents.js';
 import { StepHeader, ExitModal } from '../ui/matchChrome.js';
+import { StagePreview, matchStagePreviewProps } from '../ui/stagePreview.js';
 import { actions } from '../ui/gameActions.js';
 import { sortedPlayers, phaseTotalSeconds, pregameStepCount, pregameStepIndex } from '../ui/gameLogic.js';
 import { useStore } from '../store.js';
@@ -42,6 +43,7 @@ export function DiyCheckScreen() {
   const solo = useStore((s) => s.room?.mode === 'solo') || String(pub?.modeId || '').includes('single');
   const gd = useGameData();
   const [exit, setExit] = useState(false);
+  const [battlefieldOpen, setBattlefieldOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // null = the player has not touched the list, so the shown selection is the server's timeout default.
   const [picked, setPicked] = useState(null);
@@ -99,7 +101,9 @@ export function DiyCheckScreen() {
   return html`<div class="screen brief diy-check" data-testid="diy-check">
     <div class="brief__bg" aria-hidden="true"></div>
     <${StepHeader} step=${pregameStepIndex(gd.config, 'CUSTOM_CHECK')} of=${pregameStepCount(gd.config)} title=${t('选择自编')} micro="SQUAD // CUSTOM CHECK" pub=${pub}
-      total=${phaseTotalSeconds(pub, gd.config)} onExit=${() => setExit(true)} />
+      total=${phaseTotalSeconds(pub, gd.config)} onExit=${() => setExit(true)}
+      extra=${pub.stageId ? html`<button type="button" class="stephead__info" data-testid="diy-check-battlefield" aria-haspopup="dialog"
+        onClick=${() => setBattlefieldOpen(true)}><${Icon} name="rook" /><span>${t('本局战场')}</span></button>` : null} />
     <main class="brief__main">
       <p class="diy-check__lead">${t('每阶至多带入 {n} 名，未选择的干员不会进入本次模拟', { n })}</p>
       ${groups.length === 0 ? html`<p class="diy-check__empty">${t('尚未编入自选干员')}</p>` : groups.map((g) => {
@@ -140,5 +144,6 @@ export function DiyCheckScreen() {
         onClick=${() => confirm(shown)}>${confirmed ? t('已就绪') : inMap ? t('确认编队') : t('观战中')}<//>
     </footer>
     <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
+    ${battlefieldOpen ? html`<${StagePreview} ...${matchStagePreviewProps(pub, gd)} dialogOnly=${true} onClose=${() => setBattlefieldOpen(false)} />` : null}
   </div>`;
 }

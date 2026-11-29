@@ -1,15 +1,26 @@
-import { opsSeatFor, readDuel, writeDuel } from './duel.js';
+import { duelPairings, readDuel, writeDuel } from './duel.js';
 
 const POLL_MS = 400;
+
+function formationUnits(match, player) {
+  const units = match._prepBoardUnits(player);
+  const stats = units.some(unit => unit.uid != null)
+    ? new Map((match._inspectionStatsOf?.(player) ?? match._unitStatsOf(player)).map(entry => [entry.uid, entry]))
+    : null;
+  return units.map(({ id, uid, kind, name, x, y, dir, defId, avatar, spine, golden, tier, maxHp, items, skin }) => {
+    const previewStats = stats?.get(uid);
+    return { id, uid, kind, name, x, y, dir, defId, avatar, spine, golden, tier, maxHp,
+      ...(items ? { items: [...items] } : {}), ...(skin ? { skin } : {}),
+      ...(previewStats ? { previewStats } : {}) };
+  });
+}
 
 function roster(match, camp, withFormation) {
   return match.order.map(player => {
     const formation = withFormation && player.alive ? {
       tiles: [...player.deployMap()].map(([position, kind]) => [...position.split(',').map(Number), kind]),
       devices: { ...player.deviceOverrides },
-      units: match._prepBoardUnits(player).map(({ id, uid, kind, name, x, y, dir, defId, avatar, spine, golden, tier, maxHp, items, skin }) =>
-        ({ id, uid, kind, name, x, y, dir, defId, avatar, spine, golden, tier, maxHp,
-          ...(items ? { items: [...items] } : {}), ...(skin ? { skin } : {}) })),
+      units: formationUnits(match, player),
       bonds: Object.entries(player.bondsView())
         .filter(([, bond]) => bond.count > 0 || bond.layers > 0)
         .map(([bondId, bond]) => {
@@ -19,7 +30,7 @@ function roster(match, camp, withFormation) {
     } : null;
     return {
       seat: player.seat, playerId: player.playerId, name: player.name, isBot: player.isBot,
-      alive: player.alive, connected: player.connected, ready: player.ready,
+      alive: player.alive, connected: player.connected, ready: player.ready, shopLevel: player.shop.level,
       bandId: player.bandId, leaderKey: camp === 'monster' ? match.gd.band(player.bandId)?.leaderKey ?? null : null,
       formation,
     };
@@ -77,8 +88,7 @@ export function duelMatchups(match, camp, lane) {
   const otherPlayers = other?.round === match.round ? other.players
     : (other?.players ?? []).map(player => ({ ...player, ready: false, formation: null }));
   const [attackers, defenders] = camp === 'monster' ? [localPlayers, otherPlayers] : [otherPlayers, localPlayers];
-  return Array.from({ length: 4 }, (_, attackerSeat) => {
-    const defenderSeat = opsSeatFor(attackerSeat, match.round);
+  return duelPairings(match.opts.duel, match.round).map(({ attackerSeat, defenderSeat }) => {
     const attacker = attackers.find(player => player.seat === attackerSeat) ?? null;
     const defender = defenders.find(player => player.seat === defenderSeat) ?? null;
     const field = lane(attackerSeat, defender);

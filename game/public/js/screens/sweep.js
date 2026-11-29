@@ -18,7 +18,7 @@
 // codex first, then the report; the focus returns to the lobby's button). The tab is remembered (sp.pref).
 // Styles: css/screens/sweep.css (sw-*).
 
-import { useMemo, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useMemo, useState } from '../../vendor/hooks.module.js';
 import { html, Button, Icon, Modal, TierChip, roman } from '../ui/components.js';
 import { Img, RichText, GIcon } from '../ui/gameComponents.js';
 import { bondIconUrl, bandIconUrl, enemyIconUrl, factionIconUrl, chessAvatarUrl, itemIconUrl } from '../ui/assetUrls.js';
@@ -482,6 +482,38 @@ function handbookPage() {
   return i < 0 ? 0 : i;
 }
 
+// Reports can change while the lobby is open. Poll just the visible report, conditionally by revision.
+function useBalanceReport(file) {
+  const [report, setReport] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!file) return;
+    const controller = new AbortController();
+    let timer, etag;
+    async function refresh() {
+      try {
+        const res = await fetch('/data/' + file + '.json', {
+          cache: 'no-store', signal: controller.signal, headers: etag ? { 'If-None-Match': etag } : {},
+        });
+        if (res.status === 304) return;
+        if (!res.ok) throw new Error(String(res.status));
+        const bonds = await res.json();
+        if (!controller.signal.aborted) {
+          etag = res.headers.get('ETag');
+          setReport({ file, bonds });
+        }
+      } catch {
+        if (!controller.signal.aborted) setReport(last => last?.file === file ? last : { file, bonds: null });
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 2000);
+      }
+    }
+    refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [file, attempt]);
+  return { current: file && report?.file === file ? report : null, retry: () => setAttempt(n => n + 1) };
+}
+
 /**
  * The report overlay. @param {{ onClose: () => void }} props
  */
@@ -516,16 +548,18 @@ export function SweepReport({ onClose }) {
   const [itemSel, setItemSel] = useState(null);
   const [codex, setCodex] = useState(null);
 
-  const invasionFile = invasionOn ? `invasion-report-${versionSlug(versionEntry)}` : '';
-  const invasionReady = useData(...(tabOn === 'invasion' ? [invasionFile] : []));
+  const reportCamp = tabOn === 'invasion' ? 'invasion' : tabOn === 'bonds' ? 'alliance' : '';
+  const reportFile = invasionOn && reportCamp ? `${reportCamp}-report-${versionSlug(versionEntry)}` : '';
+  const report = useBalanceReport(reportFile);
   // defaults once the data is there: the first tile of each tab
   const bondRecords = ready && tabOn === 'bonds'
     ? (invasionOn ? [...buildIndex('bonds', data.get('bonds')).values()] : data.list('bonds')) : [];
   const bonds = bondRecords.filter(b => b.bondId && (!invasionOn || !b.bondId.startsWith('mon_')))
     .sort((a, b) => (a.identifier ?? 99) - (b.identifier ?? 99));
-  const invasionBonds = tabOn === 'invasion' && invasionReady ? data.list(invasionFile) : [];
+  const invasionBonds = tabOn === 'invasion' && Array.isArray(report.current?.bonds) ? report.current.bonds : [];
   const bands = ready ? (data.list('bands') || []).filter((b) => b && b.bandId).sort((a, b) => (a.sortId ?? 99) - (b.sortId ?? 99)) : [];
   const bond = bonds.find(b => b.bondId === bondSel) || bonds[0] || null;
+  const tunedBond = bond && report.current?.bonds?.[bond.bondId];
   const invasionBond = invasionBonds.find(b => b.bondId === invasionSel) || invasionBonds[0] || null;
   const band = data.lookup('bands', bandSel) || bands[0] || null;
   const firstBoss = ready ? bossList()[0] : null;
@@ -544,17 +578,17 @@ export function SweepReport({ onClose }) {
   } else if (!ready) {
     right = html`<p class="sw-loading">${t('正在读取报告…')}</p>`;
   } else if (tabOn === 'bonds') {
-    left = bond ? html`<${BondPanel} key=${bond.bondId} bond=${bond} m=${m} notOwned=${notOwned} />` : null;
+    left = bond ? html`<${BondPanel} key=${bond.bondId} bond=${tunedBond ? { ...bond, ...tunedBond } : bond} m=${m} notOwned=${notOwned} />` : null;
     right = html`<${BondsTab} m=${m} bonds=${bonds} sel=${bond?.bondId} onSel=${setBondSel} />`;
   } else if (tabOn === 'invasion') {
     if (invasionBond) {
       left = html`<${BondPanel} key=${invasionBond.bondId} bond=${invasionBond} m=${m} invasion=${true} />`;
       right = html`<${BondsTab} m=${m} bonds=${invasionBonds} sel=${invasionBond.bondId} onSel=${setInvasionSel} invasion=${true} />`;
-    } else if (!invasionReady) {
+    } else if (!report.current) {
       right = html`<p class="sw-loading">${t('正在读取报告…')}</p>`;
     } else {
       right = html`<div class="sw-loading" role="alert"><p>${t('侵略报告读取失败')}</p>
-        <${Button} onClick=${() => data.invalidate(invasionFile)}>${t('重试')}<//></div>`;
+        <${Button} onClick=${report.retry}>${t('重试')}<//></div>`;
     }
   } else if (tabOn === 'bands') {
     left = band ? html`<${BandPanel} key=${band.bandId} band=${band} m=${m} />` : null;

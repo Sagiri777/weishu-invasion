@@ -312,9 +312,12 @@ export function bannedPerBond(bonds, bannedChess) {
  * @returns {{ drawn: Set<string>, off: Set<string> }}
  */
 export function disabledBondSets(pub, staticInactive = []) {
-  const off = new Set(Array.isArray(staticInactive) ? staticInactive : []);
-  const src = Array.isArray(pub?.drawnDisabledBonds) ? pub.drawnDisabledBonds : Array.isArray(pub?.disabledBonds) ? pub.disabledBonds : [];
-  const drawn = new Set(src.filter((b) => typeof b === 'string' && !off.has(b)));
+  const off = modeOffBonds({ inactiveBondIds: staticInactive }, pub);
+  // 4v4 publishes the recruitment restrictions and the effective battle exclusions separately.
+  const bans = Array.isArray(pub?.inactiveBonds) && Array.isArray(pub.disabledBonds)
+    ? pub.disabledBonds : pub?.drawnDisabledBonds;
+  const src = Array.isArray(bans) ? bans : Array.isArray(pub?.disabledBonds) ? pub.disabledBonds : [];
+  const drawn = new Set(src.filter(b => typeof b === 'string' && !off.has(b)));
   return { drawn, off };
 }
 
@@ -322,6 +325,7 @@ export function disabledBondSets(pub, staticInactive = []) {
 export const BOND_GROUP_HINT = N_('请选择一组在本次模拟中激活的盟约，未被选择的盟约将不会出现在本次模拟中');
 // our wording of the rule (server/match/gamedata.js bondsExclude, §37.200): the owner's lit core (2026-11-13) and lit
 // add-on (2026-11-14) — an operator is out only when all of its bonds are grey
+export const INVASION_BOND_LEGEND = N_('置灰的羁绊凑齐成员后仍可激活。');
 export const REGULATION_BOND_LEGEND = N_('灰色：本局置灰的盟约；干员只有在所属的盟约（核心与附加）全部置灰时才无法出现');
 // the chip on a 规程 briefing header (2026-11 recordings). The longer sentence stays the chip's title.
 export const REGULATION_LEGEND_CHIP = N_('部分盟约所含干员阵容不完整');
@@ -350,10 +354,12 @@ export function briefingBondTip(name, state, bannedN = 0, regulationCore = false
  * and the bond popup mark these 本局禁用 (briefingBondTip 'off'); since 0.1.3 the server also lists such a bond the player
  * has members of (`off: true`, server/match/bondsMeta.js offBondCounts) and the strip shows it as a grey 本局禁用 disc.
  * @param {any} mode config.json modes[modeId] (data.js getMode), or null
+ * @param {any} [pub] m.public, with the effective inactive list in 4v4 Invasion
  * @returns {Set<string>}
  */
-export function modeOffBonds(mode) {
-  const list = isObj(mode) && Array.isArray(mode.inactiveBondIds) ? mode.inactiveBondIds : [];
+export function modeOffBonds(mode, pub) {
+  const list = Array.isArray(pub?.inactiveBonds) ? pub.inactiveBonds
+    : isObj(mode) && Array.isArray(mode.inactiveBondIds) ? mode.inactiveBondIds : [];
   return new Set(list.filter((b) => typeof b === 'string'));
 }
 

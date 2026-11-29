@@ -47,6 +47,14 @@ export function gameData() {
 /** Tests only: swap the data object (null → reload the singleton). Also drops derived caches. */
 export function setGameData(d) { DATA = d ?? null; CORE = null; EFFECT_ITEMS = new WeakMap(); }
 
+/** Run one synchronous isolated battle operation with its own season tables; restore the caller's caches. */
+export function withGameData(data, run) {
+  if (data === DATA) return run();
+  const previous = DATA, previousCore = CORE, previousItems = EFFECT_ITEMS;
+  setGameData(data);
+  try { return run(); } finally { DATA = previous; CORE = previousCore; EFFECT_ITEMS = previousItems; }
+}
+
 export const bondRecord = (id) => own(gameData().bonds, id);
 /** Per-player 规程 strategy replacement. The map is effect-id → effect-id, never a reused bond id. */
 export function playerBondRecord(battle, playerId, bondId) {

@@ -189,8 +189,8 @@ function stockedPathfinder(enemy, scale, headshot = null) {
         if (attacker !== e || left <= 0) return;
         loadedAttacks.add(attackId);
         if (--left === 0 && switchMelee) e.profile.melee = true;
-        const refill = () => {
-          left = Math.min(stock.maxSp, left + 1);
+        const refill = (count = 1) => {
+          left = Math.min(stock.maxSp, left + count);
           if (switchMelee) e.profile.melee = left <= 0;
         };
         if (b.hasHook('enemyAmmoUsed')) b.emit('enemyAmmoUsed', { enemy: e, left, refill });

@@ -17,8 +17,8 @@ export class FxParticles {
 
   get maxParticles() { return Math.round((MAX_PARTICLES[this.quality] || MAX_PARTICLES.high) * LOAD_PARTICLES[Math.min(3, this.load)]); }
 
-  /** Cosmetic extras on (trails, muzzle flashes, afterimages, debris, scorch, motes): not at 'low', not under heavy load. */
-  get rich() { return this.quality !== 'low' && this.load < 2; }
+  /** Reduce trails, muzzle flashes, afterimages, debris, scorch and motes at the first adaptive step. */
+  get rich() { return this.quality !== 'low' && this.load === 0; }
 
   /** Room for one more cosmetic particle (SOFT_CAP keeps the rest of the cap for hits and bursts). */
   _room() { return this.parts.length < this.maxParticles * SOFT_CAP; }

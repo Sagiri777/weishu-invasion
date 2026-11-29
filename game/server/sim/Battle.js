@@ -51,7 +51,7 @@ import { createRng } from './rng.js';
 import { Grid } from './grid.js';
 import { ProjectileSystem } from './projectiles.js';
 import { remainingDistance } from './ai.js';
-import { toDataSource, normalizeRoute, normalizeStage } from './simdata.js';
+import { toDataSource, normalizeRoute, normalizeStage, withUnitLoadouts } from './simdata.js';
 import { installContent } from './content/index.js';
 import { BattlePlayers } from './battle/players.js';
 import { BattleLifecycle } from './battle/lifecycle.js';
@@ -169,6 +169,7 @@ export class Battle {
     // ---- players
     this.players = [];
     this._perPlayer = Object.create(null);
+    if (Array.isArray(opts.players) && opts.players.some(p => p?.unitBalance)) this.data = withUnitLoadouts(this.data, opts.players);
     for (const p of opts.players ?? []) if (p && typeof p === 'object') this._addPlayer(p);
 
     // ---- spawns

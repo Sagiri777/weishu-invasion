@@ -9,6 +9,8 @@ import { DELAYS } from './common.js';
 import { beginCommandPrep } from '../bandCommands.js';
 import { publishDuelFormations, startDuelFormationSync } from '../../../../bridge/duelFormations.js';
 import { startDuelPrepClock } from '../../../../bridge/duel.js';
+import { balanceForMatch, lockBattleBalance } from '../../../../bridge/balance-units.js';
+import { syncMatchEconomy } from '../../../../bridge/balance-economy.js';
 
 /**
  * §37.72 [ASSUMED] Wall-clock ms the built-in bot's prep may still need once an external plan seat's decision ends (its
@@ -31,6 +33,9 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
 export class MatchPrep {
   enterPrep() {
     this.phase = PHASE.PREP;
+    const balance = balanceForMatch(this);
+    syncMatchEconomy(this, balance);
+    if (this.gd.config.monsterOnly) this.gd.refreshInvasionBondBalance(balance);
     this.sp = null;
     const alive = this.alivePlayers();
     for (const ps of alive) {
@@ -54,8 +59,33 @@ export class MatchPrep {
     let i = 0;
     for (const ps of alive) if (ps.botControlled) this.scheduleBotPrep(ps, i++);
     if (this.opts?.duel) startDuelFormationSync(this, 'monster', GEO.NORMAL_RECT);
+    if (this.gd.config.monsterOnly && !this.sched.instant) this._watchInvasionScaling();
     this.markPublic();
     this.maybeEndPrep();
+  }
+
+  _watchInvasionScaling() {
+    const round = this.round;
+    let revision = this._invasionRoundScaling().revision;
+    let balanceRevision = this.gd.invasionBondRevision;
+    const refresh = () => {
+      if (this.ended || this.phase !== PHASE.PREP || this.round !== round || this._lockedInvasionScaling?.round === round) return;
+      this.later(500, refresh);
+      const updated = this._invasionRoundScaling().revision;
+      const balance = balanceForMatch(this);
+      if (updated === revision && balance.revision === balanceRevision) return;
+      const rulesChanged = balance.revision !== balanceRevision;
+      revision = updated;
+      balanceRevision = balance.revision;
+      syncMatchEconomy(this, balance);
+      if (rulesChanged) this.gd.refreshInvasionBondBalance(balance);
+      for (const player of this.alivePlayers()) {
+        if (rulesChanged) player.recompute();
+        this.markPrivate(player);
+      }
+      this.markPublic();
+    };
+    this.later(500, refresh);
   }
 
   /**
@@ -210,6 +240,11 @@ export class MatchPrep {
     this._cancelRehearsal();
     this.setDeadline(0);
     const alive = this.alivePlayers();
+    const balance = lockBattleBalance(this);
+    syncMatchEconomy(this, balance);
+    if (this.gd?.config?.monsterOnly && this.gd?.refreshInvasionBondBalance?.(balance)) {
+      for (const ps of alive) ps.recompute();
+    }
     for (const ps of alive) this.dispatch(ps, 'onPrepEnd', { round: this.round });
     for (const ps of alive) ps.endPrep();
     if (this.opts?.duel) publishDuelFormations(this, 'monster', GEO.NORMAL_RECT);

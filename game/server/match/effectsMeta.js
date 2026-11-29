@@ -753,7 +753,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
       // shop locked, and 巫恋's 售出 swap left an unfrozen card under it that the combat start then cleared (community
       // report via the owner, 2026-11-14, §37.205). An explicit `frozen` still wins.
       const frozen = slot.frozen != null ? !!slot.frozen : !!ps.shop.frozen;
-      ps.shop.slots[i] = { kind, id: slot.id, basePrice, frozen, sold: false };
+      ps.shop.slots[i] = { kind, id: slot.id, basePrice, frozen, sold: false, ...(Number.isFinite(slot.price) ? { fixedPrice: true } : {}) };
       ps.dirty();
       return true;
     },

@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-
-const roundScaling = JSON.parse(fs.readFileSync(new URL('../../../data/round_scaling.json', import.meta.url), 'utf8'));
+import { invasionRoundScaling } from '../../../bridge/round-scaling.js';
+import { specialMonsterStatMultiplier } from './monsterUnits.js';
 
 const bonuses = [
   { id: 'invasion_drill', name: '战地整训', desc: '本局你的所有怪物生命上限、攻击力和防御力 +5%。', stats: { maxHp: 5, atk: 5, def: 5 } },
@@ -40,10 +39,18 @@ export function boostInvasionStats(player, stats) {
   return boosted;
 }
 
-export function scaleInvasionRound(stats, round) {
+const SPECIAL_STATS = ['maxHp', 'atk', 'def', 'res', 'aspd', 'moveSpeed', 'hpRecoveryPerSec'];
+
+export function scaleInvasionRound(stats, round, invasionBonds = null, factors = invasionRoundScaling().curve[round] ?? {}) {
   const scaled = { ...stats };
-  for (const [key, multiplier] of Object.entries(roundScaling.curve[round] ?? {})) {
+  for (const [key, multiplier] of Object.entries(factors)) {
     if (Number.isFinite(scaled[key])) scaled[key] *= multiplier;
+  }
+  const special = invasionBonds?.tiers?.mon_minor_special;
+  if (special) {
+    const multiplier = invasionBonds.specialStatMultiplier ?? specialMonsterStatMultiplier(special);
+    // ASPD already changes the effective interval; BAT is the native attack period.
+    for (const key of SPECIAL_STATS) if (Number.isFinite(scaled[key])) scaled[key] *= multiplier;
   }
   return scaled;
 }

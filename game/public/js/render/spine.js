@@ -464,6 +464,8 @@ export class SpineActor {
     this.clipPerAttack = false;
     this.wound = false;           // wound up for the coming attack (windUp → attack)
     this._applied = false;        // an update has posed the skeleton since its clip last changed (poseHeld)
+    this.poseWall = 0;
+    this.poseDelta = 0;
     this._posed = false;          // the skeleton was ever posed (a model frozen before that shows its clip's first frame)
     this._appliedTint = undefined; // the tint that update put on the slots (pixi-spine applies `tint` in update)
     this._play(this._idleName(), true);
@@ -613,6 +615,10 @@ export class SpineActor {
   _play(name, loop, { timeScale = 1, mix, track = 0, start = 0 } = {}) {
     if (!this.has(name)) return false;
     const st = this.spine.state;
+    if (this.poseDelta > 0) {
+      st.update(this.poseDelta);
+      this.poseDelta = 0;
+    }
     const e = st.setAnimation(track, name, loop);
     if (e) {
       e.timeScale = timeScale;
@@ -1010,7 +1016,7 @@ export class SpineActor {
     this._play(this._baseName(), true);
   }
 
-  update(dt) {
+  update(dt, wallDt = 0, poseInterval = 1 / 60) {
     this.clock += dt;
     if (this.endClip && this.clock >= this.endAt) {
       const clip = this.endClip;
@@ -1082,10 +1088,18 @@ export class SpineActor {
     // left in its setup pose, which no clip shows and the impostor box does not cover (GitHub #542: 隐现's Back model
     // stands 900 units to the right of its feet in the setup pose)
     if (!this.frozen || !this._posed) {
+      // Direct rendering can run well above 60 Hz. Keep movement, HUD and clip timing at display rate,
+      // while sampling a steady skeleton at 60 Hz (30 Hz under sustained load). New clips and tint changes
+      // always get an immediate pose. Atlas refreshes already have a cadence of their own.
+      this.poseWall += wallDt;
+      this.poseDelta += dt;
+      if (wallDt > 0 && this.poseWall < poseInterval - .0001 && this._applied && this.spine.tint === this._appliedTint) return;
       try {
-        this.spine.update(this.frozen ? 0 : dt);
+        this.spine.update(this.frozen ? 0 : this.poseDelta);
         this._posed = true;               // (a first update that threw is tried again: no setup pose left on screen)
       } catch { /* a broken skeleton must not stop the frame */ }
+      this.poseWall = wallDt > 0 && wallDt < poseInterval ? Math.max(0, this.poseWall - poseInterval) : 0;
+      this.poseDelta = 0;
     }
     if (this.clipped && !this.clipOn) this._eyeMaskFallback();
     this._applied = true;

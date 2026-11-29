@@ -121,7 +121,7 @@ import { ELEMENT_KITS } from './enemies/element.js';
 import { DOT_KITS } from './enemies/dot.js';
 import { REFLECTION_KITS } from './enemies/reflection.js';
 import { FLY_KITS } from './enemies/fly.js';
-import { SPECIAL_KITS } from './enemies/special.js';
+import { INVASION_RUSH_KITS, SPECIAL_KITS } from './enemies/special.js';
 import { LEADER_KITS } from './enemies/leaders.js';
 import { REGULATION_KITS } from './enemies/regulation.js';
 import { INVASION_SUMMON_KITS } from './enemies/invasionSummons.js';
@@ -179,10 +179,9 @@ export function registerMeta() {}
 // global dispatchers
 
 function onSpawn(b, e) {
-  // Regulation-only keys stay out of KITS: test/content/enemies_bosses.test.js requires every KITS key in the default
-  // enemies.json. The fallback is the act3 record (absent from the default table).
+  // Supplemental kit maps cover enemies absent from the default enemies.json.
   const key = e.def.raw?.effectRef ?? e.defId;
-  const kit = KITS[key] || REGULATION_KITS[key] || INVASION_SUMMON_KITS[key];
+  const kit = KITS[key] || REGULATION_KITS[key] || INVASION_RUSH_KITS[key] || INVASION_SUMMON_KITS[key];
   if (typeof kit !== 'function') return;
   const ab = abOf(b, e);
   const list = safe(b, e, () => kit(ab, e, b)) || [];

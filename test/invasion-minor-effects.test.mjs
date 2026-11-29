@@ -85,19 +85,29 @@ test('snow applies cold once per species and defender and a distinct species can
   assert.equal(target.s.flags.cold, true);
 });
 
-test('special triggers only below half health and lasts four seconds at each tier', () => {
-  for (const [tier, speed] of [[1, 1.2], [2, 1.35]]) {
-    const { battle, spawn } = fixture();
+test('special pays only for an allied knockout with an active bond', () => {
+  const { battle, spawn } = fixture();
+  const ally = battle.unitAt(11, 5);
+  for (const [tier, coins] of [[1, 1], [2, 2], [2, 4]]) {
     const enemy = spawn('special', { tier });
-    hit(battle, null, enemy, 500);
-    near(enemy.s.moveSpeed, 1);
-    battle.dealHPLose({ target: enemy, amount: 1 });
-    near(enemy.s.moveSpeed, speed);
-    advance(battle, 4.1);
-    battle.heal({ target: enemy, amount: 500 });
-    hit(battle, null, enemy, 505);
-    near(enemy.s.moveSpeed, 1);
+    enemy.invasionBonds.specialCoins = coins;
+    battle.kill(enemy, ally);
+    battle.kill(enemy, ally);
   }
+  const uncredited = spawn('special');
+  uncredited.invasionBonds.specialCoins = 4;
+  battle.kill(uncredited);
+  const leaked = spawn('special');
+  leaked.invasionBonds.specialCoins = 4;
+  battle.leak(leaked);
+  const friendlyFire = spawn('special');
+  friendlyFire.invasionBonds.specialCoins = 4;
+  battle.kill(friendlyFire, spawn(null));
+  const inactive = spawn('special', { tier: 0 });
+  inactive.invasionBonds.specialCoins = 4;
+  battle.kill(inactive, ally);
+  assert.equal(battle.result().perPlayer.defender.coins, 7);
+  assert.equal(battle.errorCount, 0);
 });
 
 test('carnival cheers nearby same-seat creatures on first stealth loss or a balloon knockout', () => {

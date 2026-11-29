@@ -1,7 +1,15 @@
 # SIM.md — battle simulation engine reference (server/sim)
 
+In 4v4, an optional `players[].unitBalance` snapshot carries stat deltas keyed by chess record or reserve operator form.
+The simulation applies them to stats, module-free stats and lower-potential leaves before composing a loadout.
+Both server combat and browser replays read the snapshot captured at launch.
+Monster spawns carry the selected enemy's edited attack radius, weight, required block count, taunt and elemental
+resistances only when overridden. Native elite variants use their own enemy records. These per-piece attributes follow
+the wave into the defender's field and through a joint re-entry.
+
 Invasion covenants use the per-spawn `invasionBonds` record. The creature carries its tier, gate and original
 attacker seat, and native offspring inherit their relevant effects. Both battle engines apply those effects.
+The optional `invasionBonds.values` map carries custom effect parameters for the creature’s active tiers. Its parent supplies the values for inherited covenants, and a leaked creature carries its snapshot into joint combat. Earlier specs resolve the built-in defaults.
 
 4v4 enemy summons use the existing `spawnChildren` path and keep the summoner's lane attribution. A delayed death spawn schedules `after` with `holdsBattle`, so the field waits for it after the final parent is killed. The scheduled callback still obeys the field timeout and the normal runtime spawn cap.
 
@@ -243,6 +251,8 @@ stays. While the mark stands, prep placement refuses that board tile and the pri
 replace the original body for that battle and are selected from the rightmost legal bench operator at input creation.
 
 ### 1.2 Enemies, routes, ownership
+
+`enemy.mem.ab` is attached after the received 4v4 wave becomes an enemy. The rush listener checks crowd control every 0.1 s. Each speed trigger runs on its own blackboard interval. Movement uses the resulting `moveSpeed` on the active route, including Paladuris’ temporary pursuit route.
 
 `SpawnSpec = { time, enemyKey, routeIndex, count=1, interval=0, mods:{hpMul,atkMul,defMul,resMul,speedMul}, sourcePlayerId?,
 bounty?:{coins, ownerPlayerId}, tag?:'boss'|'part'|'escort'|'bounty', ownerPlayerId?, pos?:[r,c], route?:RouteSpec, countInTotal? }`.
@@ -919,6 +929,9 @@ HP left is refused (attack.js `hasHp`: a lethal hit's `damaged` hook runs before
 ---
 
 ## 4. Damage & heal pipeline
+
+Bounty Hunter Knights use the Rush and FirstAttack handlers in `server/sim/content/enemies/special.js`.
+The first blocked hit consumes the active rush and adds a separate melee Arts hit without granting the target SP.
 
 Use the object-request operations on `battle`; public helper imports come from `attack.js`.
 [Short examples](../server/sim/AGENTS.md) and [request types](../types/attack.js) describe the author-facing API.

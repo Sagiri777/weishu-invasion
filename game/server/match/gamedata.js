@@ -19,6 +19,10 @@ import { standInRecord } from '../../shared/standIn.js';
 import { MAX_OFFER_SLOTS } from './player/common.js';
 import { diyBringLimitsOf } from '../../shared/diyBring.js';
 import { DEFAULT_START_LP, monsterLeaderBands } from '../../shared/monsterLeaders.js';
+import { balancedInvasionBond } from '../../../bridge/balance-invasion-bonds.js';
+import { readBalanceOverrides } from '../../../bridge/balance-store.js';
+import { campEconomy, coinOverride } from '../../../bridge/balance-economy.js';
+import { allianceBondView } from '../../../bridge/balance-alliance-bonds.js';
 
 const monsterShop = JSON.parse(readFileSync(new URL('../../../data/shop_rules.json', import.meta.url), 'utf8'));
 
@@ -103,7 +107,7 @@ export class GameData {
    * @param {Readonly<Record<string, any>>} data server/data.js getData() (may be partial)
    * @param {string} modeId e.g. 'mode_multi_hard'
    */
-  constructor(data, modeId) {
+  constructor(data, modeId, settings = readBalanceOverrides()) {
     this.raw = data && typeof data === 'object' ? data : {};
     this.config = getConfig(this.raw) || {};
     this.modeId = modeId;
@@ -112,6 +116,7 @@ export class GameData {
     const overrides = Object.fromEntries(Object.keys(this.config).filter(k => k !== 'modes' && Object.hasOwn(this.mode, k)).map(k => [k, this.mode[k]]));
     if (Object.keys(overrides).length) this.config = mergeData(this.config, overrides);
     this.economy = this.config.economy && typeof this.config.economy === 'object' ? this.config.economy : {};
+    this.economyBalance = campEconomy(this.config, settings);
     const chess = this.raw.chess && typeof this.raw.chess === 'object' ? this.raw.chess : {};
     this._chess = chess;
     const items = this.raw.items;
@@ -150,8 +155,11 @@ export class GameData {
     this.bondIds = Object.keys(this._bonds).sort((a, b) => (numOr(this._bonds[a].identifier, 99) - numOr(this._bonds[b].identifier, 99)) || (a < b ? -1 : 1));
     if (this.config && this.config.monsterOnly === true) {
       this.bondIds = this.bondIds.filter((b) => b.startsWith('mon_'));
+      this.refreshInvasionBondBalance(settings);
     }
     this.modeInactiveBonds = new Set(Array.isArray(this.mode.inactiveBondIds) ? this.mode.inactiveBondIds : []);
+    // The 4v4 bans limit recruitment. Fielded members use the bond's normal thresholds.
+    this.battleInactiveBonds = this.config.monsterOnly === true ? new Set() : this.modeInactiveBonds;
     /** bandBondIds memo */
     this._bandBonds = new Map();
     this.inactiveEnemies = new Set(Array.isArray(this.mode.inactiveEnemyKeys) ? this.mode.inactiveEnemyKeys : []);
@@ -218,7 +226,29 @@ export class GameData {
 
   chess(id) { return own(this._chess, id); }
   item(id) { return own(this._items, id); }
-  bond(id) { return own(this._bonds, id); }
+  refreshInvasionBondBalance(settings) {
+    if (this.invasionBondRevision === settings.revision) return false;
+    this.invasionBondRevision = settings.revision;
+    this.allianceBondView = allianceBondView(this.raw, settings.overrides.allianceBonds);
+    const overrides = settings.overrides.invasionBonds;
+    this.invasionBondOverrides = overrides;
+    this._adjustedInvasionBonds = new Map();
+    this.invasionBondView = null;
+    for (const [id, patch] of Object.entries(overrides ?? {})) {
+      const record = own(this._bonds, id);
+      const adjusted = balancedInvasionBond(record, patch);
+      if (!record || record === adjusted) continue;
+      this._adjustedInvasionBonds.set(id, adjusted);
+      (this.invasionBondView ??= {})[id] = { activeCount: adjusted.activeCount, thresholds: adjusted.thresholds,
+        desc: adjusted.desc, descRaw: adjusted.descRaw };
+    }
+    return true;
+  }
+
+  bond(id, overrides = this.invasionBondOverrides) {
+    if (overrides === this.invasionBondOverrides) return this._adjustedInvasionBonds?.get(id) ?? own(this._bonds, id);
+    return balancedInvasionBond(own(this._bonds, id), overrides?.[id]);
+  }
   band(id) {
     return own(this._bandRecords(), id);
   }
@@ -280,6 +310,8 @@ export class GameData {
   // ---- economy --------------------------------------------------------------------------------------
 
   income(round) {
+    const adjusted = coinOverride(this.economyBalance.income?.[`round${round}`]);
+    if (adjusted !== undefined) return adjusted;
     const arr = Array.isArray(this.economy.income) ? this.economy.income : DEFAULTS.income;
     const cap = numOr(this.economy.incomeCap, DEFAULTS.incomeCap);
     const v = arr[round];
@@ -289,6 +321,10 @@ export class GameData {
 
   chessPrice(id) {
     const c = this.chess(id);
+    if (c && id.startsWith('chess_mon_') === (this.config.monsterOnly === true)) {
+      const adjusted = coinOverride(this.economyBalance.recruit?.[`tier${c.tier}`]);
+      if (adjusted !== undefined) return adjusted;
+    }
     const override = this.mode.economy?.chessPrice?.[this.tierOf(id)]?.[c?.isGolden ? 'golden' : 'normal'];
     if (Number.isFinite(override) && override >= 0) return override;
     if (c && Number.isFinite(c.price) && c.price >= 0) return c.price;
@@ -409,14 +445,15 @@ export class GameData {
 
   upgradePrices() {
     const arr = Array.isArray(this.mode.upgradePrices) ? this.mode.upgradePrices : DEFAULTS.upgradePrices;
-    return arr.map((v) => Math.max(0, numOr(v, 99)));
+    const length = this.economyBalance.upgrade ? this.maxShopLevel - 1 : arr.length;
+    return Array.from({ length }, (_, i) => this.upgradeBase(i + 1));
   }
 
   /** Base price to go from `level` to level+1 (null at max). */
   upgradeBase(level) {
     if (level >= this.maxShopLevel) return null;
-    const arr = this.upgradePrices();
-    return arr[level - 1] ?? 99;
+    const arr = Array.isArray(this.mode.upgradePrices) ? this.mode.upgradePrices : DEFAULTS.upgradePrices;
+    return coinOverride(this.economyBalance.upgrade?.[`level${level}`]) ?? Math.max(0, numOr(arr[level - 1], 99));
   }
 
   shopSlots(level) {

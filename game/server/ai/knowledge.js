@@ -7,6 +7,8 @@ import { DEFAULT_VERSION, versionOfData } from '../../shared/versions.js';
 import { deepFreeze } from '../data.js';
 import { GameData } from '../match/gamedata.js';
 import { buildPlaybook } from './playbook.js';
+import { campEconomy } from '../../../bridge/balance-economy.js';
+import { readBalanceOverrides } from '../../../bridge/balance-store.js';
 
 const hash = s => createHash('sha256').update(s).digest('hex');
 const stable = x => Array.isArray(x) ? x.map(stable) : x && typeof x === 'object'
@@ -72,8 +74,9 @@ export function interestDigest(gd, bandId, gold) {
 }
 
 /** Cache by immutable active content, mode, room rules, plugin offers and language. No live stock or match RNG. */
-export function knowledgePack(data, { language = 'zh-CN', modeId, rules = {}, offers = [], contentId = null, overlay, source = playingSource() } = {}) {
-  const key = JSON.stringify(stable({ language, modeId, rules, offers, contentId, overlay, source }));
+export function knowledgePack(data, { language = 'zh-CN', modeId, rules = {}, offers = [], contentId = null, overlay, source = playingSource(), settings = readBalanceOverrides() } = {}) {
+  const economy = campEconomy(data?.config, settings);
+  const key = JSON.stringify(stable({ language, modeId, rules, offers, contentId, overlay, source, economy }));
   let entries = cache.get(data);
   if (!entries) { entries = new Map(); cache.set(data, entries); }
   if (entries.has(key)) return entries.get(key);
@@ -85,7 +88,7 @@ export function knowledgePack(data, { language = 'zh-CN', modeId, rules = {}, of
   }
   const localized = Object.fromEntries(['chess', 'bonds', 'items', 'bands', 'enemies', 'bosses', 'garrisons'].map(k =>
     [k, applyFileOverlay(data[k] || {}, overlay?.files?.[k]).value]));
-  const gd = new GameData(data, modeId);
+  const gd = new GameData(data, modeId, settings);
   const rows = (file, fn) => Object.keys(data[file] || {}).sort().map(id => {
     const raw = data[file][id], r = localized[file][id];
     return { id, name: r.name || id, nameZh: raw.name || id, ...fn(r, id) };
@@ -102,7 +105,7 @@ export function knowledgePack(data, { language = 'zh-CN', modeId, rules = {}, of
     // Retain the source economy table as Chinese reference, alongside localized prose and numeric rules.
     playingEconomy: source.split('## 2.')[1]?.split('## 3.')[0]?.split('\n').filter(line => line.startsWith('|')).join('\n') || '',
     roomRules: rules,
-    playbook: buildPlaybook(data, { modeId }),
+    playbook: buildPlaybook(data, { modeId, gd }),
     economy: { incomeByRound: Array.from({ length: gd.lastRound }, (_, i) => gd.income(i + 1)),
       exp: null, upgradePrices: gd.upgradePrices(), upgradeDiscountPerRound: 1, refreshPrice: gd.refreshPrice,
       interestFormula: 'carries ? min(max, floor(gold / capital) * interest) : 0; at round start',

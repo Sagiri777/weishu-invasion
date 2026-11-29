@@ -13,6 +13,12 @@ stay on their tiles even though monster attribute previews now expose the speed 
 
 4v4 attribute audit (2026-11-17): fix prepared attributes being lost when an enemy leaks into 联防. Keep the original per-unit snapshot on leak records, compact uploads, result verification, the helper plan and its spawn schedule. Validation matches attributes, source and remaining scheduled count (and multipliers when supplied), so same-type pieces retain distinct bonuses even when they leak in a different order. Transient combat debuffs are not carried as preparation stats; runtime children retain their own enemy records. Ordinary waves without snapshots retain their wire shape and result digests.
 
+In regulation, the two Bounty Hunter Knight variants read their Rush and FirstAttack parameters from their enemy records.
+An unblocked knight starts a rush at the 0.1 s listener check. After another 0.5 s it starts stacking +50% base
+movement speed every 0.5 s, up to 25 layers. Stun and bind clear the rush. An active rush continues through
+the first blocked swing. The hit adds its own melee Arts damage instance based on current movement speed and
+clears the rush. The damage coefficient is 550 for the Knight and 650 for the Greater Knight.
+
 ## 5. Simulation (server/sim) — engine contract
 
 联防 restoration (§30.13): the initial setup establishes buffs and devour attributes before restoring living
@@ -302,6 +308,10 @@ and marks. Leaving clears that source's state without clearing another still-dep
 
 凯尔希·思衡托 S2 uses its mixed attack/heal target condition for automatic activation: either an injured, healable ally
 or a selectable enemy in its expanded running range; operation cooldown and other controls still apply (§28.10).
+
+### 4v4 enemy movement abilities
+
+狂暴凶豕兽预备 3 秒，随后每 0.333 秒增加基础移速的 33.3%。晕眩、束缚、冻结、浮空或对阻挡者打出冲锋首击后重新蓄速。开天汽水瓶每 0.5 秒增加基础移速的 30%，上限 25 层，受到晕眩、束缚或阻挡后重新计层。神勇的帕拉杜利斯锁定移动方向同排或同列的干员，追至目标格或碰撞后回到原路线。
 
 ### Enemy passengers (§32.14.4, #564)
 

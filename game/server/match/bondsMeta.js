@@ -111,7 +111,7 @@ export function computeBonds(gd, ps) {
   // first pass: raw counts
   const raw = {};
   for (const id of gd.bondIds) {
-    if (gd.modeInactiveBonds.has(id)) continue;
+    if (gd.battleInactiveBonds.has(id)) continue;
     raw[id] = rawCount(gd, id, mem, ps);
   }
   // 调和: +1 to core bonds with ≥ 1 real board member while it is active
@@ -146,11 +146,11 @@ export function computeBonds(gd, ps) {
  * @returns {Record<string, { count: number, layers: number }>|null}
  */
 export function offBondCounts(gd, ps) {
-  if (!gd.modeInactiveBonds || !gd.modeInactiveBonds.size) return null;
+  if (!gd.battleInactiveBonds.size) return null;
   const mem = membership(gd, ps);
   let out = null;
   for (const id of gd.bondIds) {
-    if (!gd.modeInactiveBonds.has(id)) continue;
+    if (!gd.battleInactiveBonds.has(id)) continue;
     const count = rawCount(gd, id, mem, ps);
     if (!(count > 0)) continue;
     (out ??= {})[id] = { count, layers: layersIn(ps, id) };

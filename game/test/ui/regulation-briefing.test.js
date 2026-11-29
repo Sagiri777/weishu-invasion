@@ -80,6 +80,30 @@ test('the 规程 screen is two columns and asks for the cell preview', () => {
   assert.match(textOf(nodes.find((v) => hasClass(v, 'brief-go'))), /准备就绪/);
 });
 
+test('invasion briefing shows the selected Alliance terrain on every map, even without art', () => {
+  const config = JSON.parse(read('data/versions/act3autochess-v3_1/config.json'));
+  const stages = JSON.parse(read('data/versions/act3autochess-v3_1/stages.json'));
+  const gd = { config, m: { ui: {} }, stage: (id) => stages[id] };
+  const info = matchInfoModel({}, { bonds: [], chess: () => null });
+  const me = { playerId: 'p', ready: false, name: '博士' };
+  for (const stageId of config.mapRotation) {
+    const pub = { modeId: 'mode_single_funny', stageId, bossRound: null };
+    const tree = RegulationBriefing({
+      pub, gd, room: null, solo: true, info, players: [me], me, readyN: 0, myId: 'p',
+      exit: false, setExit() {}, busy: false, bondId: null, setBondId() {}, ready() {}, pickGroup() {}, priv: null,
+    });
+    const preview = [...walk(tree)].find((v) => v.type === StagePreview);
+    const arena = stages[`arena_${stageId}`];
+    assert.equal(preview.props.stage, arena, stageId);
+    assert.equal(arena.sceneId, stageId);
+    const cells = [...walk(StageMap(preview.props))].filter((v) => hasClass(v, 'reg-map__cell'));
+    const layout = cells.map((v) => [v.props['data-row'], v.props['data-col'], v.props['data-kind']]);
+    const expected = stagePreviewCells(arena).map((c) => [c.row, c.col, c.kind]);
+    assert.deepEqual(layout, expected, stageId);
+  }
+});
+
+
 test('规程 leader shows the name only; the round, abilities and battlefield stay on a tap', () => {
   const pub = { modeId: 'm', bossId: 'b', stageId: 's', factions: ['element'], lastRound: 15 };
   const gd = {

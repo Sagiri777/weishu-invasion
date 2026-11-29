@@ -148,7 +148,7 @@ export class MatchWatch {
         if (packet.meta.fieldId === fieldId) return seat;
       }
     }
-    return ps.spectator ? this._duelLive?.keys().next().value ?? 0 : ps.seat;
+    return ps.spectator ? this._duelLive?.keys().next().value ?? this.opts.duel.seats.monster[0] : ps.seat;
   }
 
   _sendDuelField(ps, packet) {

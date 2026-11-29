@@ -5,8 +5,16 @@ import { randomUUID } from 'node:crypto';
 
 export const DUEL_ROUNDS = 14;
 
-export function createDuel() {
-  return { id: randomUUID(), directory: mkdtempSync(join(tmpdir(), 'sp-4v4-')) };
+const FIRST_PREP_SECONDS = 45;
+const LAST_PREP_SECONDS = 180;
+
+export function createDuel({ ops, monster }) {
+  if (!ops.length || ops.length !== monster.length) throw new RangeError('Duel requires equal, nonempty teams');
+  return {
+    id: randomUUID(),
+    directory: mkdtempSync(join(tmpdir(), 'sp-4v4-')),
+    seats: { ops: [...ops].sort((a, b) => a - b), monster: [...monster].sort((a, b) => a - b) },
+  };
 }
 
 export function removeDuel(duel) {
@@ -14,12 +22,14 @@ export function removeDuel(duel) {
   rmdirSync(duel.directory);
 }
 
-export function monsterSeatFor(opsSeat, round) {
-  return (opsSeat + (round - 1)) % 4;
-}
-
-export function opsSeatFor(monsterSeat, round) {
-  return (monsterSeat + 4 - (round - 1) % 4) % 4;
+export function duelPairings(duel, round) {
+  const { ops, monster } = duel.seats;
+  const size = ops.length;
+  const shift = (round - 1) % size;
+  return monster.map((attackerSeat, i) => ({
+    attackerSeat,
+    defenderSeat: ops[(i + size - shift) % size],
+  }));
 }
 
 export function invasionBountyWinners(results) {
@@ -48,7 +58,7 @@ export function readDuel(duel, key) {
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
-export function waitForDuel(match, key, receive, timeoutMs = 240_000) {
+export function waitForDuel(match, key, receive, { timeoutMs = 240_000, throughPrep = false } = {}) {
   const duel = match.opts.duel;
   const round = match.round;
   const until = Date.now() + timeoutMs;
@@ -57,7 +67,10 @@ export function waitForDuel(match, key, receive, timeoutMs = 240_000) {
     const message = readDuel(duel, key);
     if (message) { receive(message); return; }
     const cancel = readDuel(duel, 'cancel');
-    if (cancel || Date.now() >= until) {
+    // Early Ready can start this wait before the other camp starts its prep clock.
+    const clock = throughPrep ? match._duelPrepClock : null;
+    const awaitingLineups = clock?.round === round && match.sched.now() < clock.deadline + 5_000;
+    if (cancel || (Date.now() >= until && !awaitingLineups)) {
       match.finish({ victory: false, reason: 'duel-aborted' });
       return;
     }
@@ -70,7 +83,7 @@ export function startDuelPrepClock(match, camp) {
   const { round } = match;
   const duel = match.opts.duel;
   const other = camp === 'ops' ? 'monster' : 'ops';
-  const seconds = Math.round(40 + 70 * (round - 1) / (DUEL_ROUNDS - 1));
+  const seconds = Math.round(FIRST_PREP_SECONDS + (LAST_PREP_SECONDS - FIRST_PREP_SECONDS) * (round - 1) / (DUEL_ROUNDS - 1));
   const arrived = { at: match.sched.now(), durationMs: match.scaled(seconds * 1000) };
 
   writeDuel(duel, `round-${round}-prep-${camp}`, arrived);

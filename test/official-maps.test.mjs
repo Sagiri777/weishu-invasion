@@ -52,6 +52,40 @@ test('both origins contain complete, parseable official scenes and their texture
   }
 });
 
+for (const camp of ['game', 'game_ops']) {
+  const { createAssets } = await import(`../${camp}/public/js/assets.js`);
+  const { boardArtListed, loadScenePack, resetBoardPack } = await import(`../${camp}/public/js/render/board3d/load.js`);
+  const manifest = json(`${camp}/data/local-assets.json`);
+  const empty = { version: 1, source: 'none', count: 0, groups: {} };
+
+  test(`${camp}: the 3D board discovers newly installed art after the base-only manifest`, async () => {
+    let installed = empty;
+    const assets = createAssets({ fetch: async () => ({ ok: true, json: async () => installed }) });
+    assert.equal(await boardArtListed(assets), false);
+    installed = manifest;
+    assert.equal(await boardArtListed(assets), true);
+    assert.ok(assets.localUrl('scene/act3autochess_m03', 'bin'));
+  });
+
+  test(`${camp}: the current battlefield recovers from an interrupted scene mesh download`, async t => {
+    resetBoardPack();
+    t.after(resetBoardPack);
+    const stage = 'act3autochess_m03';
+    const mesh = manifest.groups[`scene/${stage}`].bin.path;
+    let failed = false;
+    t.mock.method(globalThis, 'fetch', async url => {
+      if (url === mesh && !failed) {
+        failed = true;
+        throw new TypeError('connection reset');
+      }
+      return new Response(fs.readFileSync(new URL(`${camp}/public${url}`, root)));
+    });
+    const assets = createAssets({ localManifest: manifest, loadImage: async () => null });
+    const pack = await loadScenePack(assets, stage);
+    assert.ok(failed && pack?.chunks.length > 0, 'the mesh is available without changing the stage');
+  });
+}
+
 test('watching an invasion preparation uses the same camera from either camp', () => {
   for (const [width, height] of [[2556, 1408], [1440, 900], [740, 440]]) {
     const viewport = { width, height };

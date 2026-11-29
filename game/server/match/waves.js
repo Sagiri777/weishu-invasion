@@ -595,6 +595,8 @@ export function previewOf(spawns) {
       elite: !!pv.elite || tag === 'boss',
       boss: tag === 'boss',
       source: tag === 'bounty' ? 'bounty' : 'wave',
+      ...(s.stats ? { stats: { ...s.stats } } : {}),
+      ...(s.stats && Number.isInteger(s.lineup?.uid) ? { sourceUid: s.lineup.uid } : {}),
       tag,
       ...(tag === 'boss' && Array.isArray(pv.start) && pv.start.length >= 2 && pv.start.every(Number.isFinite) ? { start: [pv.start[0], pv.start[1]] } : {}),
       _seq: seq++,

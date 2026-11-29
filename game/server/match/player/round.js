@@ -7,12 +7,15 @@
 // the player state).
 
 import { boardOrder, pieceDir } from '../board.js';
+import { unitBalanceForMatch } from '../../../../bridge/balance-units.js';
+import { discountShopUpgrade, syncMatchEconomy } from '../../../../bridge/balance-economy.js';
 import { equippedItemProgress } from '../itemProgress.js';
 import { syncCommand, commandBattleInput, keepsFunds } from '../bandCommands.js';
 import { computeBonds, bondSnapshot, activatedLayers, bondsWithGains } from '../bondsMeta.js';
 
 export class PlayerRound {
   startRound(r) {
+    syncMatchEconomy(this.m);
     this.round = { refreshes: 0, buys: 0, sells: 0, spent: 0, gainedChess: 0, arts: 0 };
     // 定向补给's charge expires with its round. Other free refreshes can carry over.
     if (this.shop.directedRefreshRound != null) this.shop.freeRefreshes--;
@@ -22,7 +25,7 @@ export class PlayerRound {
       this.shop.freeRefreshes++;
     }
     this.pendingLayerGains = null; // settled (or lapsed) at the last SETTLE
-    if (r > 1) this.shop.upgradePrice = Math.max(0, this.shop.upgradePrice - 1);
+    if (r > 1) discountShopUpgrade(this.shop, 1);
     // onIncome handlers may rewrite ev.income / ev.pending (e.g. 老鲤 withholds R1–R2 income until R3)
     const ev = { round: r, income: this.gd.income(r), pending: this.pendingFunds };
     this.pendingFunds = 0;
@@ -180,12 +183,14 @@ export class PlayerRound {
       }
     }
     const bandProgress = this.bandProgressView();
+    const unitBalance = unitBalanceForMatch(this.m);
     const input = {
       playerId: this.playerId,
       seat: this.seat,
       side,
       colOffset,
       units,
+      ...(unitBalance ? { unitBalance } : {}),
       ...commandBattleInput(this, units),
       bonds: bondSnapshot(reached ? this.bondsView() : this.bonds),
       bandId: this.gd.config.monsterOnly ? null : this.bandId,

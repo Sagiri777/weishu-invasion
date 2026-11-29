@@ -11,9 +11,8 @@ import { MatchEnemies } from './matchEnemies.js';
 import { LoadoutButton } from '../screens/loadout.js';
 import { UnofficialMark, VersionTag } from './pluginTag.js';
 import { SetupReroll } from './setupReroll.js';
-import { StagePreview, stagePreviewChoice } from './stagePreview.js';
+import { StagePreview, matchStagePreviewProps } from './stagePreview.js';
 import { phaseTotalSeconds, pregameStepCount, pregameStepIndex } from './gameLogic.js';
-import { data } from '../data.js';
 import { t } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
@@ -30,13 +29,7 @@ export function regulationBriefingLayout(config) {
  *   ready: Function, pickGroup: Function, priv: any }} props
  */
 export function RegulationBriefing({ pub, gd, room, solo, info, players, me, readyN, myId, exit, setExit, busy, bondId, setBondId, ready, pickGroup, priv }) {
-  const stage = pub?.stageId && gd.stage ? gd.stage(pub.stageId) : null;
-  const localGroups = data.get('local')?.groups || null;
-  const choice = stagePreviewChoice({ ui: gd.m?.ui, localGroups }, pub?.stageId);
-  const mode = gd.config?.modes?.[pub.modeId];
-  const poolN = Array.isArray(mode?.stages) ? mode.stages.length : 0;
-  const pool = poolN > 1 ? t('战场随机（共{poolN}张）', { poolN }) : poolN === 1 ? t('战场固定') : '';
-  const stageName = stage?.name || pub.stageId || '—';
+  const preview = matchStagePreviewProps(pub, gd, me?.seat ?? null);
   const hold = !me || !!me.ready || !!pub.rerollVote;
 
   return html`<div class="screen brief brief--reg" data-layout="regulation">
@@ -52,20 +45,19 @@ export function RegulationBriefing({ pub, gd, room, solo, info, players, me, rea
         ${Array.isArray(info.minor) && info.minor.length
           ? html`<section class="brief-sec brief-sec--addon" style="--i:2">
               <${MatchBondRow} title=${t('小盟约')} micro="MINOR BONDS" bonds=${info.minor} model=${info} onBond=${setBondId}
-                head=${html`<${RegulationHead} title=${t('小盟约')} />`} />
+                head=${html`<${RegulationHead} title=${t('小盟约')} monsterOnly=${info.monsterOnly} />`} />
             </section>`
           : null}
         <section class="brief-sec brief-sec--addon" style="--i:3">
           <${MatchBondRow} title=${t('附加盟约')} micro="ADD-ON BONDS" bonds=${info.addon} model=${info} onBond=${setBondId}
-            head=${html`<${RegulationHead} title=${t('附加盟约')} />`} />
+            head=${html`<${RegulationHead} title=${t('附加盟约')} monsterOnly=${info.monsterOnly} />`} />
         </section>
         <section class="brief-sec brief-sec--banned" style="--i:4">
           <${BannedByBond} model=${info} onBond=${setBondId} />
         </section>
       </div>
       <aside class="brief__side">
-        <${StagePreview} stage=${stage} choice=${choice} name=${stageName} pool=${pool} stageId=${pub?.stageId || ''}
-          localGroups=${localGroups} seat=${me?.seat ?? null} />
+        <${StagePreview} ...${preview} />
         <${MatchEnemies} pub=${pub} gd=${gd} layout="regulation" />
         <${LoadoutButton} from="briefing" size="md" class="reg-loadout" />
         <div class="reg-ready">

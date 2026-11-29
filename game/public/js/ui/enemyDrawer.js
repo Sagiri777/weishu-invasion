@@ -39,8 +39,8 @@ function EnemiesTab({ pub, priv, onEnemy }) {
       ${types.length ? html`<${FactionChips} types=${types} />` : null}
     </div>
     ${rows.length ? html`<div class="elist">
-      ${rows.map((r) => html`<button key=${`${r.enemyKey}|${r.tag}`} type="button" class=${cx('erow', r.tag && `erow--${r.tag}`, `erow--${r.rank.toLowerCase()}`)}
-          onClick=${() => onEnemy(r.enemyKey, r.count)}>
+      ${rows.map((r) => html`<button key=${`${r.enemyKey}|${r.tag}|${r.stats ? JSON.stringify(r.stats) : ''}`} type="button" class=${cx('erow', r.tag && `erow--${r.tag}`, `erow--${r.rank.toLowerCase()}`)}
+          onClick=${() => onEnemy(r.enemyKey, r.count, r.stats, r.sourceUid)}>
         <${UnitThumb} kind="enemy" id=${r.enemyKey} size="md" />
         <span class="erow__text">
           <b class="erow__name">${r.name}</b>
@@ -108,7 +108,7 @@ function InfoTab({ pub, priv, onChess, onBond, bandId = null, bandOwner = null, 
         const bans = perBond.get(b.bondId) || 0;
         // [ASSUMED] 规程 draws these bonds as the briefing's discs (lit first, grey when the core
         // is absent). The chip hooks stay: .ibond, the unclassed name, .ibond__ban, data-bond.
-        return html`<button key=${b.bondId} type="button" class=${cx('ibond', model.regulation && 'ibond--disc', off && 'is-off', !off && bans > 0 && 'is-partial')} data-bond=${b.bondId} onClick=${() => onBond(b.bondId)} title=${briefingBondTip(b.name, stateOf(b.bondId), bans, model.regulation && b.isCore)}>
+        return html`<button key=${b.bondId} type="button" class=${cx('ibond', model.regulation && 'ibond--disc', off && 'is-off', !off && bans > 0 && 'is-partial')} data-bond=${b.bondId} onClick=${() => onBond(b.bondId)} title=${briefingBondTip(b.name, stateOf(b.bondId), bans, model.regulation && b.isCore && !model.monsterOnly)}>
           <${BondGlyph} bondId=${b.bondId} /><span>${b.name}</span>
           ${bans ? html`<span class="ibond__ban num" title=${t('该盟约中被禁用的干员数')}><${Icon} name="user" />${bans}</span>` : null}
         </button>`;

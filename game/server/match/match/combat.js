@@ -10,6 +10,9 @@ import { applyInvasionOrders } from '../invasionWave.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { readLive } from '../../../../bridge/live.js';
+import { invasionRoundScaling } from '../../../../bridge/round-scaling.js';
+import { balanceForMatch, lockBattleBalance, unitBalanceForMatch } from '../../../../bridge/balance-units.js';
+import { preparationStats } from '../../sim/spawnStats.js';
 import { duelSource, invasionBountyWinners, waitForDuel, writeDuel } from '../../../../bridge/duel.js';
 import { receiveDuelFormations } from '../../../../bridge/duelFormations.js';
 import { SoloOpponent } from '../../../../bridge/soloOpponent.js';
@@ -95,6 +98,7 @@ export class MatchCombat {
   /** 4v4 怪物阵营：棋盘上的阵容（只取真正站在棋盘上的棋子） */
   _monsterLineup(seat = null) {
     const lineup = [];
+    const enemyForms = unitBalanceForMatch(this)?.enemyForms;
     for (const ps of this.alivePlayers()) {
       if (seat !== null && ps.seat !== seat) continue;
       if (!ps.board) continue;
@@ -105,19 +109,26 @@ export class MatchCombat {
         const [r, c] = String(key).split(',').map(Number);
         if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
         lineup.push({ r, c, chessId: piece.id, uid: piece.uid, sourcePlayerId: ps.playerId,
-          stats: boostInvasionStats(ps, stats.get(piece.uid) || this.gd.chess(piece.id)?.stats),
+          stats: boostInvasionStats(ps, { ...(stats.get(piece.uid) ?? preparationStats(this.gd.chess(piece.id)?.stats)),
+            ...enemyForms?.[piece.id] }),
           extraMembers: piece.invasionExtraMembers, strategy });
       }
     }
     return lineup;
   }
 
+  _invasionRoundScaling() {
+    return this._lockedInvasionScaling?.round === this.round
+      ? this._lockedInvasionScaling.settings : invasionRoundScaling();
+  }
+
   /**
    * 阵容 → 波次负载：按到最近红门的距离分批，每只怪带上它该走的门（upper/lower）与 2★ 的原生 _2 变体。
    */
   _baseMonsterSpawns(lineup) {
+    const factors = this._invasionRoundScaling().curve[this.round] ?? {};
     const gates = MONSTER_GATES.map(([r, c]) => ({ r, c }));
-    const ranked = sizeMonsterLineup(rankLineup(lineup, gates), this.gd, this.disabledBonds);
+    const ranked = sizeMonsterLineup(rankLineup(lineup, gates), this.gd, balanceForMatch(this).overrides.invasionBonds);
     const spawns = [];
     for (const p of ranked) {
       const rec = this.gd.chess(p.chessId);
@@ -126,7 +137,7 @@ export class MatchCombat {
       const enemy = this.gd.enemy(enemyKey);
       const fly = isFlyKey(this.gd, enemyKey);
       const gate = gates[p.gateIndex];
-      const stats = scaleInvasionRound(p.stats || rec?.stats, this.round);
+      const stats = scaleInvasionRound(p.stats || preparationStats(rec?.stats), this.round, p.invasionBonds, factors);
       const mods = { hpMul: 1, atkMul: 1, speedMul: 1, slot: classOf(this.gd, enemyKey) };
       spawns.push({
         time: gateEntryTime(p.dist, stats.moveSpeed),
@@ -165,7 +176,7 @@ export class MatchCombat {
     const lineup = this._monsterLineup();
     // 备战期间空棋盘 = 还没摆，不要把干员方上一份波次冲成空波（开战时才允许发空波：这轮就是没怪）
     if (!force && !lineup.length) return;
-    const sig = JSON.stringify(lineup);
+    const sig = JSON.stringify([lineup, this._invasionRoundScaling().curve[this.round], balanceForMatch(this).revision]);
     if (!force && sig === this._pubLineupSig) return;
     this._pubLineupAt = now;
     this._pubLineupSig = sig;
@@ -181,7 +192,8 @@ export class MatchCombat {
     try {
       const lineup = this._monsterLineup();
       const payload = publishWave(this._monsterWavePayload(lineup));
-      if (this.wave) this.wave = waveFromLineup(this.wave, lineup, this.gd, this.disabledBonds);
+      if (this.wave) this.wave = waveFromLineup(this.wave, lineup, this.gd, this.round,
+        this._invasionRoundScaling().curve[this.round] ?? {}, balanceForMatch(this).overrides.invasionBonds);
       fs.appendFileSync(LOG, `[W] R${this.round} 提交 ${payload.spawns.reduce((sum, spawn) => sum + spawn.count, 0)} 只：` +
         payload.spawns.map((x) => `${x.enemyKey}@${x.preview.gate}`).join(' ') + '\n');
     } catch (e) {
@@ -190,6 +202,14 @@ export class MatchCombat {
   }
 
   startCombat() {
+    const balance = lockBattleBalance(this);
+    if (this.gd.config?.monsterOnly && this.gd.refreshInvasionBondBalance(balance)) {
+      for (const ps of this.alivePlayers()) ps.recompute();
+    }
+    if (this.opts?.duel || this.gd.config?.monsterOnly) {
+      // All lanes and joint re-entry use the settings captured before the first wave is built.
+      this._lockedInvasionScaling = { round: this.round, settings: this._invasionRoundScaling() };
+    }
     if (this.opts?.duel) { this._startDuelCombat(); return; }
     if (this.gd.config && this.gd.config.monsterOnly === true) {
       if (this.isSolo) { this._startSoloOpponent(); return; }
@@ -294,7 +314,8 @@ export class MatchCombat {
   _startDuelCombat() {
     const duel = this.opts.duel;
     const round = this.round;
-    const spawns = Array.from({ length: 4 }, (_, seat) => this._monsterWavePayload(this._monsterLineup(seat)).spawns);
+    const { monster: attackerSeats } = duel.seats;
+    const spawns = Object.fromEntries(attackerSeats.map(seat => [seat, this._monsterWavePayload(this._monsterLineup(seat)).spawns]));
     writeDuel(duel, `round-${round}-lineups`, { spawns });
     waitForDuel(this, `round-${round}-start`, ({ pool }) => {
       receiveDuelFormations(this, 'monster');
@@ -305,7 +326,7 @@ export class MatchCombat {
       this.watchers.clear();
       this._duelLive = new Map();
       this.markPublic();
-      const streams = [0, 1, 2, 3, 'unite'].map(seat => ({ seat, source: duelSource(duel, round, seat), offset: 0 }));
+      const streams = [...attackerSeats, 'unite'].map(seat => ({ seat, source: duelSource(duel, round, seat), offset: 0 }));
       const receiveStreams = () => {
         for (const stream of streams) {
           const joint = stream.seat === 'unite';
@@ -345,7 +366,7 @@ export class MatchCombat {
         this._duelPool = result.pool;
         this.settle(null, null);
       });
-    });
+    }, { throughPrep: true });
   }
 
   _startCombatClient() {

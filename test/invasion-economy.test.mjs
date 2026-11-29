@@ -91,7 +91,7 @@ test('siege bounty pays once next round for a deployed high-tier monster that re
   const h = makeDefenseMatch({ mode: 'coop', seats: [{ seat: 0, playerId: 'defender', name: 'Defender', connected: true }],
     data: getDefenseData(version) });
   const defense = h.m;
-  const duel = createDuel();
+  const duel = createDuel({ ops: [0], monster: [0] });
   t.after(() => { defense.dispose(); removeDuel(duel); });
   invasion.opts.duel = duel;
   defense.opts.duel = duel;

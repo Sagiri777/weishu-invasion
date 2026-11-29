@@ -94,7 +94,7 @@ let cached = null;
  */
 export async function boardArtListed(assets) {
   if (!assets || typeof assets.local !== 'function' || typeof assets.localUrl !== 'function') return false;
-  try { await assets.local(); } catch { return false; }
+  try { await assets.local({ retryMissing: true }); } catch { return false; }
   const u = assets.localUrl(...PACK_IMAGES.D);
   return typeof u === 'string' && u.length > 0;
 }
@@ -114,7 +114,7 @@ export function loadBoardPack(assets) {
   if (cached) return cached;
   const pending = (async () => {
     if (!assets || typeof assets.local !== 'function' || typeof assets.localUrl !== 'function' || typeof assets.image !== 'function') return null;
-    const manifest = await assets.local().catch(() => null);
+    const manifest = await assets.local({ retryMissing: true }).catch(() => null);
     if (!isObj(manifest)) return null;
     // The manifest's URL as it is: a download or an import stored the file under that path and the worker (public/sw.js)
     // looks it up unchanged; `[opt]…` sent as `%5Bopt%5D…` found nothing and went to the server (GitHub #725, §37.99).
@@ -303,8 +303,16 @@ export function sceneGroupRects(chunks) {
   return out;
 }
 
-async function fetchBuffer(url) {
-  try { const r = await fetch(url, { cache: 'no-cache' }); return r.ok ? await r.arrayBuffer() : null; } catch { return null; }
+/** A connection can drop while reading the scene header or mesh. Retry that file once while the field is still open. */
+async function fetchSceneFile(url, decode) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, { cache: 'no-cache' });
+      if (response.ok) return await decode(response);
+      if (response.status < 500 && response.status !== 408) return null;
+    } catch { /* A failed read can succeed on a fresh connection. */ }
+  }
+  return null;
 }
 
 const sceneCache = new Map();
@@ -330,7 +338,10 @@ export function loadScenePack(assets, stageId) {
     if (!(await sceneListed(assets, stageId)) || typeof assets.image !== 'function') return null;
     const url = (g, n) => { const u = assets.localUrl(g, n); return typeof u === 'string' && u ? u : null; }; // as in loadBoardPack
     const group = sceneGroup(stageId);
-    const [doc, buf] = await Promise.all([fetchJson(url(group, 'scene')), fetchBuffer(url(group, 'bin'))]);
+    const [doc, buf] = await Promise.all([
+      fetchSceneFile(url(group, 'scene'), response => response.json()),
+      fetchSceneFile(url(group, 'bin'), response => response.arrayBuffer()),
+    ]);
     if (!isObj(doc) || doc.version !== SCENE_VERSION || !buf) return null;
     const chunks = parseSceneChunks(doc, buf);
     if (!chunks || !chunks.length) return null;
