@@ -23,6 +23,10 @@
 
 | 版本 | 文件 | 说明 |
 |---|---|---|
+| **v1.2.0**（最新） | [4v4-all-in-one-v1.2.0.zip.part0](../../releases/download/v1.2.0/4v4-all-in-one-v1.2.0.zip.part0) + [part1](../../releases/download/v1.2.0/4v4-all-in-one-v1.2.0.zip.part1) | **整合包（分卷）**：本体+素材+运行环境。合并：`copy /b part0 + part1 all.zip` |
+| v1.2.0 | [4v4-windows-v1.2.0.zip](../../releases/download/v1.2.0/4v4-windows-v1.2.0.zip) | 本体（100 MB），素材另下 |
+| v1.2.0 | [4v4-assets-v1.2.0.zip](../../releases/download/v1.2.0/4v4-assets-v1.2.0.zip) | 素材（1.9 GB），解压到和本体**同一个上级目录** |
+| v1.2.0 | [readme-v1.2.0.txt](../../releases/download/v1.2.0/readme-v1.2.0.txt) | v1.2.0 更新日志 |
 | **v1.1.0**（最新） | [4v4-windows-v1.1.0.zip](../../releases/download/v1.1.0/4v4-windows-v1.1.0.zip) | **问题修复版**（100 MB），解压到新文件夹后双击 `启动游戏.bat` |
 | v1.1.0 | [readme-v1.1.0.txt](../../releases/download/v1.1.0/readme-v1.1.0.txt) | 更新说明原文 |
 | v1.0.0 | [4v4-windows-v1.0.zip](../../releases/download/v1.0.0/4v4-windows-v1.0.zip) | 首个可玩版本 |
