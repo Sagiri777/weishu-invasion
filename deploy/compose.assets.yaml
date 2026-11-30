@@ -1,0 +1,11 @@
+services:
+  game:
+    volumes:
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game/public/assets:/app/game/public/assets:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game/public/fonts:/app/game/public/fonts:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game/data/local-assets.json:/app/game/data/local-assets.json:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game/data/local-fx.json:/app/game/data/local-fx.json:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game_ops/public/assets:/app/game_ops/public/assets:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game_ops/public/fonts:/app/game_ops/public/fonts:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game_ops/data/local-assets.json:/app/game_ops/data/local-assets.json:ro
+      - ${WEISHU_ASSETS_DIR:?set WEISHU_ASSETS_DIR}/game_ops/data/local-fx.json:/app/game_ops/data/local-fx.json:ro

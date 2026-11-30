@@ -1,0 +1,22 @@
+services:
+  game:
+    image: ${WEISHU_IMAGE:?set WEISHU_IMAGE to the locally built image tag}
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 640m
+    pids_limit: 128
+    ports:
+      - "127.0.0.1:3100:3100"
+      - "127.0.0.1:3101:3101"
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /app/game/.cache:size=32m,mode=0700,uid=1000,gid=1000
+      - /app/game_ops/.cache:size=32m,mode=0700,uid=1000,gid=1000
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
