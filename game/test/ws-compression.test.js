@@ -9,12 +9,21 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
-import { attachWebSocket, narrowDeflateOffer, WS_DEFLATE } from '../server/http/websocket.js';
+import { attachWebSocket, isWebSocketOriginAllowed, narrowDeflateOffer, WS_DEFLATE } from '../server/http/websocket.js';
 import { startServer } from '../server/index.js';
 import { rawClient } from './helpers/wsRawClient.js';
 
 const BIG = JSON.stringify({ t: 'm.public', players: Array.from({ length: 200 }, (_, i) => ({ playerId: `p_${i % 4}`, name: '阿米娅', lp: 30, phase: 'PREP' })) });
 const SMALL = JSON.stringify({ t: 'pong', at: 12345 });
+
+test('WebSocket accepts browser origins for the requested host and native clients without an Origin', () => {
+  assert.equal(isWebSocketOriginAllowed({ origin: 'https://game.example', host: 'game.example:443' }), true);
+  assert.equal(isWebSocketOriginAllowed({ origin: 'http://[::1]:3100', host: '[::1]:3100' }), true);
+  assert.equal(isWebSocketOriginAllowed({ host: 'localhost' }), true);
+  assert.equal(isWebSocketOriginAllowed({ origin: 'https://other.example', host: 'game.example' }), false);
+  assert.equal(isWebSocketOriginAllowed({ origin: 'http://localhost:3100', host: 'localhost:3101' }), false);
+  assert.equal(isWebSocketOriginAllowed({ origin: 'null', host: 'localhost' }), false);
+});
 
 /** A bare http server whose /ws hands the socket to the test (a stand-in for net.js Network). */
 async function fakeServer() {
