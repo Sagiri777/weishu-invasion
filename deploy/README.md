@@ -41,6 +41,10 @@ ssh -NT -o ExitOnForwardFailure=yes \
 
 选侵略阵营时，浏览器会跳到 `monster.localhost:3100`；直接访问裸地址会回到公共大厅。若浏览器无法解析该子域名，可把侵略阵营邀请链接的主机和端口替换成 `localhost:3101`，保留链接其余部分。
 
+### 私网 HTTPS 与 QQ 群
+
+服务器也可以使用[卫戍协议共用中转](https://github.com/Sagiri777/Stronghold-Protocol/tree/master/deploy/qq-relay)和 [AstrBot 插件](https://github.com/Sagiri777/Stronghold-Protocol/tree/master/deploy/astrbot)，通过 Tailscale Serve 提供私网 HTTPS 和 QQ 群验证。玩家从中转主机的 HTTPS `:8443` 打开大厅，选侵略阵营后会自动跳到同一主机的 `:10000`。两个入口都应转发到中转服务，以便验证和阵营切换使用同一浏览器会话。
+
 ## 运维
 
 - `curl -fsS http://127.0.0.1:3100/healthz` 和 `curl -fsS http://127.0.0.1:3101/healthz` 检查两个阵营。
