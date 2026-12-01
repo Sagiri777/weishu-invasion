@@ -540,11 +540,11 @@ export function compileRoute(route, rect = null) {
  * Flow field of a WALK leg target usable from tile key `k`: the live field, else the obstacle-free one (the goal is
  * walled off by hard blocks), else null.
  */
-function legField(b, r, c, k) {
+function legField(b, r, c, k, allowDiagonal) {
   const g = b.grid;
-  const f = g.flowField(r, c);
+  const f = g.flowField(r, c, { allowDiagonal });
   if (k >= 0 && f.dist[k] >= 0) return f;
-  const f2 = g.flowField(r, c, { ignoreObstacles: true });
+  const f2 = g.flowField(r, c, { allowDiagonal, ignoreObstacles: true });
   if (k >= 0 && f2.dist[k] >= 0) return f2;
   return null;
 }
@@ -565,7 +565,7 @@ function planLeg(b, e, leg) {
     pts = [{ x: leg.c, y: leg.r }];
   } else {
     const k = tileKey(b, e);
-    const f = legField(b, leg.r, leg.c, k);
+    const f = legField(b, leg.r, leg.c, k, R.allowDiagonal);
     pts = [];
     if (f) {
       let x = k;
@@ -581,7 +581,9 @@ function planLeg(b, e, leg) {
     // The smoothed chain is line-of-sight clear from the tile CENTRE only. An enemy re-planning off-centre (pushed,
     // released by 诱导, an obstacle change mid-segment) first steps back to its tile centre when the straight line to
     // the first waypoint would cut a tile it cannot walk (a fence corner, a crate) — else it would walk inside it.
-    if (f && (e.x !== k % COLS || e.y !== ((k / COLS) | 0)) && !straightClear(b.grid, e.x, e.y, pts[0])) {
+    if (f && (e.x !== k % COLS || e.y !== ((k / COLS) | 0))
+      && ((R.allowDiagonal === false && e.x !== pts[0].x && e.y !== pts[0].y)
+        || !straightClear(b.grid, e.x, e.y, pts[0]))) {
       pts.unshift({ x: k % COLS, y: (k / COLS) | 0 });
     }
   }
@@ -614,7 +616,7 @@ function tailLength(b, e, idx) {
         const [sr, sc] = starts[i];
         len = hypot(L.r - sr, L.c - sc);
         if (e.motion !== 'FLY' && b.grid.inBounds(sr, sc)) {
-          const f = legField(b, L.r, L.c, sr * COLS + sc);
+          const f = legField(b, L.r, L.c, sr * COLS + sc, R.allowDiagonal);
           const fl = f ? b.grid.fieldLength(f, sr * COLS + sc) : Infinity;
           if (Number.isFinite(fl)) len = fl;
         }
@@ -632,6 +634,8 @@ export function remainingDistance(b, e) {
   if (!R) return 0;
   let d = tailLength(b, e, R.legIdx + 1);
   const leg = R.legs[R.legIdx];
+  if (R.allowDiagonal === false && e.motion !== 'FLY' && leg?.t === 'move'
+    && (!R.pts || R.version !== b.grid.version)) planLeg(b, e, leg);
   if (leg && leg.t === 'move' && R.pts && R.ptIdx < R.pts.length) {
     const p = R.pts[R.ptIdx];
     d += hypot(p.x - e.x, p.y - e.y) + R.suffix[R.ptIdx];

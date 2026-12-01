@@ -340,7 +340,8 @@ export function remainingRoute(e) {
     else if (L.t === 'appear') steps.push({ t: 'appear', p: [L.r, L.c] });
   }
   if (!end) { const last = R.legs[R.legs.length - 1]; end = last && last.r != null ? [last.r, last.c] : [Math.round(e.y), Math.round(e.x)]; }
-  const route = { motion: e.motion === 'FLY' ? 'FLY' : 'WALK', start: here, end, checkpoints: [] };
+  const route = { motion: e.motion === 'FLY' ? 'FLY' : 'WALK', start: here, end, checkpoints: [],
+    ...(e.route?.allowDiagonal === false ? { allowDiagonal: false } : {}) };
   if (steps.length) route.steps = steps;
   return route;
 }

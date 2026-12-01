@@ -117,6 +117,18 @@ export class BattleSpawns {
     const route = opts.route ? normalizeRoute(opts.route) : this._routeFor(opts.routeIndex ?? 0);
     let start = opts.pos ?? route?.start ?? [this.rect.r0, this.rect.c1];
     if (!Array.isArray(start) || !Number.isFinite(start[0]) || !Number.isFinite(start[1])) start = route?.start ?? [this.rect.r0, this.rect.c1];
+    // Route.GetSpawnOffset draws X then Y from the symmetric ranges, then adds the fixed offset.
+    // Explicit positions are already world positions (e.g. a summoned enemy born at its parent).
+    if (start === route?.start && opts.pos == null && (route.spawnOffset || route.spawnRandom)) {
+      // Precounted spawns are owned by the gate, even if jitter crosses the field midpoint.
+      opts = { ...opts, ownerPlayerId: opts.ownerPlayerId ?? this._ownerForTile(start) };
+      const [dx, dy] = route.spawnOffset ?? [0, 0];
+      const [rx, ry] = route.spawnRandom ?? [0, 0];
+      // [ASSUMED] Use the simulator's existing seeded stream rather than the native RNG sequence.
+      const x = route.spawnRandom ? this.rng.range(-rx, rx) : 0;
+      const y = route.spawnRandom ? this.rng.range(-ry, ry) : 0;
+      start = [start[0] + (y + dy), start[1] + (x + dx)];
+    }
     const R = this.rect; // spawn inside the field (same bounds as _clampPos)
     start = [Math.max(R.r0 - 0.5, Math.min(R.r1 + 0.5, start[0])), Math.max(R.c0 - 0.5, Math.min(R.c1 + 0.5, start[1]))];
     // multipliers: finite and ≥ 0 (hp > 0), anything else counts as 1
@@ -159,7 +171,8 @@ export class BattleSpawns {
     // `dmgType` null = the data's (content may arm a data-unarmed enemy: ai.js enemyAttack); `blockFree` = its 索敌不受阻挡
     // 影响 (content: 自制投石机 — targeting.js canTargetAlly / sortAllyTargets, ai.js attackTargets)
     e.profile = { noAttack: def.dmgType === 'none', maxTargets: 1, atkScale: 1, dmgType: null, blockFree: false };
-    e.route = { legs: route ? compileRoute(route, this.rect) : [], legIdx: 0, pts: null, ptIdx: 0, suffix: null, version: -1, waitLeft: null };
+    e.route = { legs: route ? compileRoute(route, this.rect) : [], legIdx: 0, pts: null, ptIdx: 0, suffix: null, version: -1, waitLeft: null,
+      allowDiagonal: route?.allowDiagonal !== false };
     if (!e.route.legs.length) {
       const end = this.grid.specialTiles('end')[0];
       if (end) e.route.legs.push({ t: 'move', r: end[0], c: end[1], final: true });

@@ -2039,6 +2039,8 @@ function resolveRoute(r) {
   if (special) out.steps = steps;
   const rr = r.spawnRandomRange;
   if (rr && (rr.x || rr.y)) out.spawnRandom = [cleanNum(rr.x), cleanNum(rr.y)];
+  const offset = r.spawnOffset;
+  if (offset && (offset.x || offset.y)) out.spawnOffset = [cleanNum(offset.x), cleanNum(offset.y)];
   if (r.allowDiagonalMove === false) out.allowDiagonal = false;
   return out;
 }

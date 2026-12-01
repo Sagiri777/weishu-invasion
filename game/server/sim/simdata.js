@@ -391,18 +391,27 @@ function pairOf(v) {
 /** Normalise a route (research `{m,s,e,cp}` or data `{motion,start,end,checkpoints}`) into a RouteSpec. */
 export function normalizeRoute(r) {
   if (!r) return null;
-  const m = String(r.motion ?? r.m ?? 'W').toUpperCase();
+  const m = String(r.motion ?? r.m ?? r.motionMode ?? 'W').toUpperCase();
   const motion = m.startsWith('F') ? 'FLY' : 'WALK';
   const start = pairOf(r.start ?? r.s ?? r.startPosition);
   const end = pairOf(r.end ?? r.e ?? r.endPosition);
+  // Route positions are [row, col], but the client's offset vectors are [x, y].
+  const xy = (v) => Array.isArray(v) ? [num(v[0]), num(v[1])] : [num(v?.x), num(v?.y)];
+  const spawnRandom = xy(r.spawnRandom ?? r.spawnRandomRange).map((v) => Math.max(0, v));
+  const spawnOffset = xy(r.spawnOffset);
   const cps = [];
+  const route = { motion, start, end, checkpoints: cps,
+    ...(spawnRandom.some(Boolean) ? { spawnRandom } : {}),
+    ...(spawnOffset.some(Boolean) ? { spawnOffset } : {}),
+    ...((r.allowDiagonal ?? r.allowDiagonalMove) === false ? { allowDiagonal: false } : {}),
+  };
   if (Array.isArray(r.steps) && r.steps.length) {
     for (const st of r.steps) {
       const t = String(st.t ?? st.type ?? 'move').toUpperCase();
       cps.push({ type: normCpType(t), pos: pairOf(st.p ?? st.pos) ?? [0, 0], time: num(st.s ?? st.time, 0) });
     }
     portalAppear(cps);
-    return { motion, start, end, checkpoints: cps };
+    return route;
   }
   for (const cp of r.checkpoints ?? r.cp ?? []) {
     if (Array.isArray(cp) && typeof cp[0] === 'number') {
@@ -415,7 +424,7 @@ export function normalizeRoute(r) {
     }
   }
   portalAppear(cps);
-  return { motion, start, end, checkpoints: cps };
+  return route;
 }
 
 /**
