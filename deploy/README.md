@@ -1,10 +1,10 @@
 # 卫戍协议：侵略 v1.2.0 Linux 私网部署
 
-GitHub 源码未包含 `game_ops/`。此部署使用上游 v1.2.0 发布包内的两套 JavaScript 游戏和数据，从此 fork 覆盖 WebSocket 修复与依赖锁。构建不使用包里的 Windows 运行时与依赖目录，也不执行 npm 安装脚本。
+GitHub 源码未包含 `game_ops/`。此部署使用上游 v1.2.0 发布包内的两套 JavaScript 游戏和数据，为两个阵营加入对局聊天，并覆盖 WebSocket 修复与依赖锁。构建不使用包里的 Windows 运行时与依赖目录，也不执行 npm 安装脚本。
 
 ## 构建和启动
 
-需要 Docker Compose v2、Python 3.11+、curl，以及一个可访问 GitHub Releases 和 Docker Hub 的 Linux 主机。在仓库根目录运行：
+需要 Docker Compose v2、Python 3.11+、curl、patch，以及一个可访问 GitHub Releases 和 Docker Hub 的 Linux 主机。在仓库根目录运行：
 
 ```sh
 mkdir -p build-4v4
@@ -40,6 +40,8 @@ ssh -NT -o ExitOnForwardFailure=yes \
 从 `http://localhost:3100/` 输入昵称进入大厅。单人选「个人模拟」；联机选「联合模拟 → 同盟模拟」，再选择阵营和「创建同盟」。队友在「密钥加入」输入四位同盟密钥，也可以打开邀请链接。密钥不提供网络访问权限。
 
 选侵略阵营时，浏览器会跳到 `monster.localhost:3100`；直接访问裸地址会回到公共大厅。若浏览器无法解析该子域名，可把侵略阵营邀请链接的主机和端口替换成 `localhost:3101`，保留链接其余部分。
+
+联机对局中点击左下角聊天图标或按 **Y** 打开，按 **Enter** 发送，按 **Esc** 收起。两个阵营各用自己的队伍频道。
 
 ### 私网 HTTPS 与 QQ 群
 

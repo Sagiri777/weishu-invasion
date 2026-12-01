@@ -93,6 +93,7 @@ import { useFieldView } from '../ui/fieldHost.js';
 import { TopBar, liveLp, ownLeaks, uniteRemaining, tempInfo, tempReadyReason } from '../ui/hud.js';
 import { BondStrip, BondPopup } from '../ui/bondStrip.js';
 import { TeamPanel } from '../ui/teamPanel.js';
+import { MatchChat } from '../ui/matchChat.js';
 import { DuelPanel, duelBattleOwner, duelScoutField } from '../ui/duelPanel.js';
 import { ShopBar } from '../ui/shopBar.js';
 import { regLook } from '../ui/regHud.js';
@@ -2127,6 +2128,8 @@ function MatchScreen() {
 
       <div class="gm__corner">
         <${AiTakeoverPanel} />
+        <${MatchChat} blocked=${!!(metricsOpen || emoteOpen || drawer || detail || bondOpen || drag || facing || settingsOpen || exitOpen || sp || hasPersonalChoice || paused)}
+          layout=${`${mode}:${shopOpen}:${pen}`} />
         ${showMetrics && metricsOpen ? html`<${CombatMetricsPanel} myId=${myId} onClose=${() => setMetricsOpen(false)} />` : null}
         ${spectator ? null : html`<${EmoteWheel} open=${emoteOpen} onToggle=${setEmoteOpen} onSend=${(id) => actions.emote(id)} disabled=${conn.status !== 'online'} />`}
         ${showMetrics ? html`<button type="button" class="gm__gear gm__metrics" aria-label=${t('作战统计')} title=${t('作战统计')} aria-expanded=${metricsOpen}

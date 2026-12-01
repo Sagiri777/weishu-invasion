@@ -238,6 +238,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
 import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
+import { matchChatSnapshot, postMatchChat, startMatchChat } from './matchChat.js';
 import { getData as defaultGetData, lookup } from './data.js';
 import { Match as DefaultMatch } from './match/Match.js';
 import { KITTED_CHARS } from './sim/content/kits/index.js';
@@ -753,6 +754,10 @@ export class Lobby {
     if (changed) this.broadcastState(room);
     else this.sendState(room, session);
     this.resync(session, !resumed);
+    if (resumed && room.seatOf(session.playerId)) {
+      const chat = matchChatSnapshot(room);
+      if (chat) sendSession(session, chat);
+    }
   }
 
   /**
@@ -764,6 +769,7 @@ export class Lobby {
    * @returns {{ ok: true } | { error: string, detail?: string } | Promise<{ ok: true } | { error: string, detail?: string }>}
    */
   onMessage(session, msg) {
+    if (msg?.t === 'g.chat') return this.chat(session, msg);
     // Transport handshakes/leases belong to the live socket, independently of a plugin match's IPC queue.
     // In particular, an old queued enable must never opt a replacement socket into peer delivery.
     if (msg?.t === 'p2p.enable' || msg?.t === 'p2p.signal' || msg?.t === 'p2p.ready') return this.handleMessage(session, msg);
@@ -2398,6 +2404,24 @@ export class Lobby {
    * Route a 'g.*' intent or a 'b.*' report (server/net.js) to the running match — on the room's queue when its match runs
    * in a match host (header "Gameplay plugins").
    */
+  chat(session, msg) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    const seat = room.seatOf(session.playerId);
+    if (!seat) return fail(ERR.SPECTATOR);
+    const result = postMatchChat(room, seat, msg, this.now());
+    if ('error' in result) return result;
+    this.broadcastChat(room, result);
+    return OK;
+  }
+
+  broadcastChat(room, msg) {
+    const encoded = encode(msg);
+    for (const session of this.memberSessions(room)) {
+      if (room.seatOf(session.playerId)) sendSession(session, msg, encoded);
+    }
+  }
+
   routeGame(session, msg) {
     const room = this.queuedRoom(session);
     return room ? this.serial(room, () => this.routeGameNow(session, msg)) : this.routeGameNow(session, msg);
@@ -2710,6 +2734,8 @@ export class Lobby {
     this.peerRelay.sync(room, [...this.memberSessions(room)]);
     const data = encode(room.toState(this.now()));
     for (const session of this.memberSessions(room)) sendRaw(session.ws, data);
+    const chat = startMatchChat(room);
+    if (chat) this.broadcastChat(room, chat);
     if (broadcastCamp) this.campRooms?.broadcast(room);
   }
 

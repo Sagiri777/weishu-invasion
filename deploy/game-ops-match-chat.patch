@@ -1,0 +1,126 @@
+--- a/game_ops/public/i18n/en.json
++++ b/game_ops/public/i18n/en.json
+@@ -1,0 +2,10 @@
++  "对局聊天": "Match chat",
++  "队伍通讯": "Team comms",
++  "聊天记录": "Chat history",
++  "暂无消息": "No messages yet",
++  "聊天连接已断开": "Chat disconnected",
++  "聊天消息": "Chat message",
++  "输入消息…": "Type a message…",
++  "发送": "Send",
++  "发送太快，请稍候": "Wait a moment before sending again",
++  "消息未发送，请重试": "Message not sent. Try again.",
+--- a/game_ops/public/i18n/ja.json
++++ b/game_ops/public/i18n/ja.json
+@@ -1,0 +2,10 @@
++  "对局聊天": "対戦チャット",
++  "队伍通讯": "チーム通信",
++  "聊天记录": "チャット履歴",
++  "暂无消息": "メッセージはまだありません",
++  "聊天连接已断开": "チャット接続が切断されました",
++  "聊天消息": "チャットメッセージ",
++  "输入消息…": "メッセージを入力…",
++  "发送": "送信",
++  "发送太快，请稍候": "続けて送信するには少しお待ちください",
++  "消息未发送，请重试": "送信できませんでした。もう一度お試しください。",
+--- a/game_ops/public/i18n/ko.json
++++ b/game_ops/public/i18n/ko.json
+@@ -1,0 +2,10 @@
++  "对局聊天": "매치 채팅",
++  "队伍通讯": "팀 통신",
++  "聊天记录": "채팅 기록",
++  "暂无消息": "아직 메시지가 없습니다",
++  "聊天连接已断开": "채팅 연결이 끊겼습니다",
++  "聊天消息": "채팅 메시지",
++  "输入消息…": "메시지 입력…",
++  "发送": "보내기",
++  "发送太快，请稍候": "잠시 후 다시 보내 주세요",
++  "消息未发送，请重试": "메시지를 보내지 못했습니다. 다시 시도해 주세요.",
+--- a/game_ops/public/i18n/zh-TW.json
++++ b/game_ops/public/i18n/zh-TW.json
+@@ -1,0 +2,10 @@
++  "对局聊天": "對局聊天",
++  "队伍通讯": "隊伍通訊",
++  "聊天记录": "聊天記錄",
++  "暂无消息": "暫無訊息",
++  "聊天连接已断开": "聊天連線已中斷",
++  "聊天消息": "聊天訊息",
++  "输入消息…": "輸入訊息…",
++  "发送": "傳送",
++  "发送太快，请稍候": "傳送太快，請稍候",
++  "消息未发送，请重试": "訊息未傳送，請重試",
+--- a/game_ops/public/index.html
++++ b/game_ops/public/index.html
+@@ -39,0 +40 @@
++  <link rel="stylesheet" href="/css/screens/match-chat.css" />
+--- a/game_ops/public/js/main.js
++++ b/game_ops/public/js/main.js
+@@ -304,0 +305,14 @@
++  });
++  net.on('m.chat', (msg) => {
++    const s = store.get();
++    if (!s.room?.inMatch) return;
++    const current = s.match.chat;
++    if (Array.isArray(msg.entries)) {
++      store.patch('match', { chat: { channel: msg.channel, entries: msg.entries, live: 0 } });
++    } else if (current?.channel === msg.channel && msg.entry && msg.entry.id > (current.entries.at(-1)?.id ?? 0)) {
++      store.patch('match', { chat: {
++        ...current,
++        entries: [...current.entries.slice(-39), msg.entry],
++        live: msg.entry.playerId === s.me.playerId ? current.live : msg.entry.id,
++      } });
++    }
+--- a/game_ops/public/js/store.js
++++ b/game_ops/public/js/store.js
+@@ -79 +79 @@
+-export const emptyMatch = () => ({ public: null, private: null, field: null, result: null, battle: null });
++export const emptyMatch = () => ({ public: null, private: null, field: null, result: null, battle: null, chat: null });
+--- a/game_ops/public/js/screens/game.js
++++ b/game_ops/public/js/screens/game.js
+@@ -94,0 +95 @@
++import { MatchChat } from '../ui/matchChat.js';
+@@ -2073,0 +2075,2 @@
++        <${MatchChat} blocked=${!!(metricsOpen || emoteOpen || drawer || detail || bondOpen || drag || facing || settingsOpen || exitOpen || sp || hasPersonalChoice || paused)}
++          layout=${`${mode}:${shopOpen}:${pen}`} />
+--- a/game_ops/server/lobby.js
++++ b/game_ops/server/lobby.js
+@@ -240,0 +241 @@
++import { matchChatSnapshot, postMatchChat, startMatchChat } from './matchChat.js';
+@@ -755,0 +757,4 @@
++    if (resumed && room.seatOf(session.playerId)) {
++      const chat = matchChatSnapshot(room);
++      if (chat) sendSession(session, chat);
++    }
+@@ -766,0 +772 @@
++    if (msg?.t === 'g.chat') return this.chat(session, msg);
+@@ -2400,0 +2407,18 @@
++  chat(session, msg) {
++    const room = this.roomOf(session);
++    if (!room) return fail(ERR.NOT_IN_ROOM);
++    const seat = room.seatOf(session.playerId);
++    if (!seat) return fail(ERR.SPECTATOR);
++    const result = postMatchChat(room, seat, msg, this.now());
++    if ('error' in result) return result;
++    this.broadcastChat(room, result);
++    return OK;
++  }
++
++  broadcastChat(room, msg) {
++    const encoded = encode(msg);
++    for (const session of this.memberSessions(room)) {
++      if (room.seatOf(session.playerId)) sendSession(session, msg, encoded);
++    }
++  }
++
+@@ -2712,0 +2737,2 @@
++    const chat = startMatchChat(room);
++    if (chat) this.broadcastChat(room, chat);
+--- a/game_ops/shared/protocol.js
++++ b/game_ops/shared/protocol.js
+@@ -5,0 +6 @@
++import { chatText } from './matchChat.js';
+@@ -682,0 +684 @@
++  'g.chat': { channel: (v) => typeof v === 'string' && /^[a-f0-9]{24}$/.test(v), text: (v) => !!chatText(v) },
+@@ -743,0 +746 @@
++  'm.chat',

@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import shutil
 import stat
+import subprocess
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
@@ -16,6 +17,21 @@ PATCHES = {
 }
 CAMPS = {"game", "game_ops"}
 SOURCE = Path(__file__).resolve().parents[1]
+CHAT_SHARED = (
+    "public/css/screens/match-chat.css",
+    "public/js/ui/matchChat.js",
+    "server/matchChat.js",
+    "shared/matchChat.js",
+)
+CHAT_GAME = (
+    "public/index.html",
+    "public/js/main.js",
+    "public/js/store.js",
+    "public/js/screens/game.js",
+    "server/lobby.js",
+    "shared/protocol.js",
+    *(f"public/i18n/{lang}.json" for lang in ("en", "ja", "ko", "zh-TW")),
+)
 
 
 def digest(path):
@@ -53,6 +69,21 @@ def extract(archive, target, expected_digest, *, assets=False):
             raise ValueError(f"No supported files in {archive}")
 
 
+def apply_match_chat(target):
+    # The pinned release's game_ops has its own theme and protocol additions.
+    subprocess.run(
+        ["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i",
+         str(SOURCE / "deploy/game-ops-match-chat.patch")],
+        cwd=target,
+        check=True,
+    )
+    for camp in sorted(CAMPS):
+        for rel in CHAT_SHARED + (CHAT_GAME if camp == "game" else ()):
+            out = target / camp / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SOURCE / "game" / rel, out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path)
@@ -64,6 +95,7 @@ def main():
         extract(args.release, args.target, ASSETS_SHA, assets=True)
         return
     extract(args.release, args.target, RELEASE_SHA)
+    apply_match_chat(args.target)
     for camp in sorted(CAMPS):
         for rel, expected in PATCHES.items():
             target = args.target / camp / rel

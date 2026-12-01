@@ -303,6 +303,20 @@ function wireNet() {
     const priority = Number.isFinite(msg.priority) ? msg.priority : 0;
     store.set((s) => ({ ticker: [...s.ticker.slice(-(TICKER_KEEP - 1)), { id: ++seq, text, at: Date.now(), type, playerId, round: s.match?.public?.round ?? null, priority }] }));
   });
+  net.on('m.chat', (msg) => {
+    const s = store.get();
+    if (!s.room?.inMatch) return;
+    const current = s.match.chat;
+    if (Array.isArray(msg.entries)) {
+      store.patch('match', { chat: { channel: msg.channel, entries: msg.entries, live: 0 } });
+    } else if (current?.channel === msg.channel && msg.entry && msg.entry.id > (current.entries.at(-1)?.id ?? 0)) {
+      store.patch('match', { chat: {
+        ...current,
+        entries: [...current.entries.slice(-39), msg.entry],
+        live: msg.entry.playerId === s.me.playerId ? current.live : msg.entry.id,
+      } });
+    }
+  });
   net.on('m.emote', (msg) => {
     store.set((s) => ({ emotes: [...s.emotes.slice(-(EMOTE_KEEP - 1)), { seq: ++seq, playerId: msg.playerId, id: msg.id, at: Date.now() }] }));
   });
