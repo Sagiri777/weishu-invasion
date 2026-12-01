@@ -111,6 +111,7 @@
   "每轮 300 秒": "300 s per round",
   "不限时": "No time limit",
   "同盟模拟": "Team Simulation",
+  "极速模拟": "Quick Simulation",
   "联防阶段 · 最终攻势合并生命值": "Unite Phase · Shared LP from the Final Assault",
   "联合模拟在选择策略时可以进行一次跳过": "In Team Simulation, you can skip once when choosing a Strategy",
   "调度中心即使冻结，依然可以主动刷新": "Even when frozen, the Dispatch Center can still be refreshed manually",

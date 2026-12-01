@@ -1,52 +1,52 @@
 diff --git a/game_ops/public/i18n/en.json b/game_ops/public/i18n/en.json
-index 3eee50c..f594722 100644
 --- a/game_ops/public/i18n/en.json
 +++ b/game_ops/public/i18n/en.json
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,9 @@
    "对局聊天": "Match chat",
    "队伍通讯": "Team comms",
    "聊天记录": "Chat history",
 +  "聊天频道": "Chat channel",
 +  "我方": "Team",
++  "极速模拟": "Quick Simulation",
    "暂无消息": "No messages yet",
    "聊天连接已断开": "Chat disconnected",
    "聊天消息": "Chat message",
 diff --git a/game_ops/public/i18n/ja.json b/game_ops/public/i18n/ja.json
-index dd50ba4..04de21a 100644
 --- a/game_ops/public/i18n/ja.json
 +++ b/game_ops/public/i18n/ja.json
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,9 @@
    "对局聊天": "対戦チャット",
    "队伍通讯": "チーム通信",
    "聊天记录": "チャット履歴",
 +  "聊天频道": "チャットチャンネル",
 +  "我方": "味方",
++  "极速模拟": "クイック演算",
    "暂无消息": "メッセージはまだありません",
    "聊天连接已断开": "チャット接続が切断されました",
    "聊天消息": "チャットメッセージ",
 diff --git a/game_ops/public/i18n/ko.json b/game_ops/public/i18n/ko.json
-index 3f1ec90..3cf4445 100644
 --- a/game_ops/public/i18n/ko.json
 +++ b/game_ops/public/i18n/ko.json
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,9 @@
    "对局聊天": "매치 채팅",
    "队伍通讯": "팀 통신",
    "聊天记录": "채팅 기록",
 +  "聊天频道": "채팅 채널",
 +  "我方": "아군",
++  "极速模拟": "빠른 시뮬레이션",
    "暂无消息": "아직 메시지가 없습니다",
    "聊天连接已断开": "채팅 연결이 끊겼습니다",
    "聊天消息": "채팅 메시지",
 diff --git a/game_ops/public/i18n/zh-TW.json b/game_ops/public/i18n/zh-TW.json
-index 763b90d..135a733 100644
 --- a/game_ops/public/i18n/zh-TW.json
 +++ b/game_ops/public/i18n/zh-TW.json
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,9 @@
    "对局聊天": "對局聊天",
    "队伍通讯": "隊伍通訊",
    "聊天记录": "聊天記錄",
 +  "聊天频道": "聊天頻道",
 +  "我方": "我方",
++  "极速模拟": "極速模擬",
    "暂无消息": "暫無訊息",
    "聊天连接已断开": "聊天連線已中斷",
    "聊天消息": "聊天訊息",
