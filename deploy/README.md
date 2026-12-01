@@ -4,7 +4,7 @@ GitHub 源码未包含 `game_ops/`。此部署使用上游 v1.2.0 发布包内�
 
 ## 构建和启动
 
-需要 Docker Compose v2、Python 3.11+、curl、patch，以及一个可访问 GitHub Releases 和 Docker Hub 的 Linux 主机。在仓库根目录运行：
+需要 Docker Compose v2、Python 3.11+、curl、Git，以及一个可访问 GitHub Releases 和 Docker Hub 的 Linux 主机。在仓库根目录运行：
 
 ```sh
 mkdir -p build-4v4
@@ -41,7 +41,7 @@ ssh -NT -o ExitOnForwardFailure=yes \
 
 选侵略阵营时，浏览器会跳到 `monster.localhost:3100`；直接访问裸地址会回到公共大厅。若浏览器无法解析该子域名，可把侵略阵营邀请链接的主机和端口替换成 `localhost:3101`，保留链接其余部分。
 
-联机对局中点击左下角聊天图标或按 **Y** 打开，按 **Enter** 发送，按 **Esc** 收起。两个阵营各用自己的队伍频道。
+联机对局中点击左下角聊天图标或按 **Y** 打开，按 **Enter** 发送，按 **Esc** 收起。「我方」仅向同阵营发送；「全部」向同一局的两个阵营发送。重连会分别恢复两个频道的历史。
 
 ### 私网 HTTPS 与 QQ 群
 

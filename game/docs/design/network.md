@@ -32,6 +32,11 @@ receives a fresh reconnect token. The destination seat reports readiness and con
 
 ### 8.2 Match
 
+Co-op text chat (a web-only extension to official emotes): `g.chat { channel, scope?: 'team' | 'all', text }`
+uses the channel ID issued by the server for that match. Scope defaults to `team`. In a paired Invasion match, the server mirrors only all-chat into the rival projection.
+The server sends `m.chat { channel, entries }` on entry and reconnect, and `m.chat { channel, entry }` for new messages.
+Each entry includes its scope; history retains up to 40 messages per scope. Spectators cannot send or receive chat.
+
 In 4v4, `b.snap.gateLeaks` and `m.public.fields[].gateLeaks` are a field's cumulative count of eligible invasion
 enemies that reached the exit. The normal fields track each seat separately and the joint field starts its own
 count. Timeout survivors enter the round settlement when the final combat phase ends.

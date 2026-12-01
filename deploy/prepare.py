@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import os
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,8 @@ PATCHES = {
 CAMPS = {"game", "game_ops"}
 SOURCE = Path(__file__).resolve().parents[1]
 CHAT_SHARED = (
+    "public/css/station-ui.css",
+    "public/suite.js",
     "public/css/screens/match-chat.css",
     "public/js/ui/matchChat.js",
     "server/matchChat.js",
@@ -26,8 +29,10 @@ CHAT_SHARED = (
 CHAT_GAME = (
     "public/index.html",
     "public/js/main.js",
+    "public/js/screens/lobby.js",
     "public/js/store.js",
     "public/js/screens/game.js",
+    "public/js/ui/shopBar.js",
     "server/lobby.js",
     "shared/protocol.js",
     *(f"public/i18n/{lang}.json" for lang in ("en", "ja", "ko", "zh-TW")),
@@ -37,6 +42,12 @@ CHAT_GAME = (
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f"Unexpected pinned release source: {old!r}")
+    return text.replace(old, new)
 
 
 def extract(archive, target, expected_digest, *, assets=False):
@@ -69,14 +80,18 @@ def extract(archive, target, expected_digest, *, assets=False):
             raise ValueError(f"No supported files in {archive}")
 
 
-def apply_match_chat(target):
+def apply_overlays(target):
     # The pinned release's game_ops has its own theme and protocol additions.
-    subprocess.run(
-        ["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i",
-         str(SOURCE / "deploy/game-ops-match-chat.patch")],
-        cwd=target,
-        check=True,
-    )
+    for patch, extra in (("game-ops-match-chat.patch", ["--unidiff-zero"]),
+                         ("game-ops-channels.patch", []), ("game-ops-suite-lobby.patch", [])):
+        subprocess.run(
+            ["git", "-c", "core.whitespace=cr-at-eol", "apply", "--no-index", "--ignore-space-change",
+             *extra, str(SOURCE / "deploy" / patch)],
+            cwd=target,
+            env={**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)},
+            check=True,
+        )
+    shutil.copyfile(SOURCE / "bridge/camp-lobby.js", target / "bridge/camp-lobby.js")
     for camp in sorted(CAMPS):
         for rel in CHAT_SHARED + (CHAT_GAME if camp == "game" else ()):
             out = target / camp / rel
@@ -95,7 +110,7 @@ def main():
         extract(args.release, args.target, ASSETS_SHA, assets=True)
         return
     extract(args.release, args.target, RELEASE_SHA)
-    apply_match_chat(args.target)
+    apply_overlays(args.target)
     for camp in sorted(CAMPS):
         for rel, expected in PATCHES.items():
             target = args.target / camp / rel
@@ -105,12 +120,20 @@ def main():
         vendor = args.target / camp / "tools" / "vendor.mjs"
         vendor.parent.mkdir(exist_ok=True)
         shutil.copyfile(SOURCE / "game/tools/vendor.mjs", vendor)
+        match = args.target / camp / "server/match/Match.js"
+        source = match.read_text(encoding="utf-8")
+        # The pinned launcher always uses authoritative battles; keep that decision within Invasion.
+        source = replace_once(source, " : envClientCombat());", " : false);")
+        source = replace_once(source, "const envClientCombat = () => String(env('SP_COMBAT') || '').toLowerCase() !== 'server';\n", "")
+        match.write_text(source, encoding="utf-8")
     entry = args.target / "start.js"
     text = entry.read_text(encoding="utf-8")
-    old = "await fn({ ...options, port, camp:"
-    if text.count(old) != 1:
-        raise ValueError("Cannot explicitly disable the release's Studio")
-    entry.write_text(text.replace(old, "await fn({ ...options, studio: false, port, camp:"), encoding="utf-8")
+    text = replace_once(text, "await fn({ ...options, port, camp:", "await fn({ ...options, studio: false, port, camp:")
+    text = replace_once(text, "const servers = [];", "export const servers = [];")
+    text = replace_once(text, "// Live spectators consume the authoritative server snapshots.\nprocess.env.SP_COMBAT = 'server';\n", "")
+    text = replace_once(text, "process.on('SIGINT', () => shutdown('SIGINT'));\nprocess.on('SIGTERM', () => shutdown('SIGTERM'));",
+                        "if (!process.env.SP_SUITE_ACTIVE) {\n  process.on('SIGINT', () => shutdown('SIGINT'));\n  process.on('SIGTERM', () => shutdown('SIGTERM'));\n}")
+    entry.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":

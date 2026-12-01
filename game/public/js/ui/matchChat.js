@@ -9,6 +9,9 @@ import { shortcutFor } from './gameLogic/shortcuts.js';
 
 const OBSTACLES = '.team, .gm__bonds, .gtop > *, .gm__effects, .shopbar__row, .shopbar__tools, .shopbar-tab, .chud__msg';
 const GAP = 8;
+const SCOPES = ['all', 'team'];
+const scopeOf = (entry) => entry.scope ?? 'team';
+const scopeLabel = (scope) => scope === 'all' ? t('全部') : t('我方');
 
 function placePanel(panel, corner, hud) {
   const anchor = corner.getBoundingClientRect();
@@ -47,10 +50,11 @@ function Chat({ chat, blocked, layout }) {
   const online = useStore((s) => s.connection.status === 'online');
   const myId = useStore((s) => s.me.playerId);
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [scope, setScope] = useState('team');
+  const [drafts, setDrafts] = useState({ all: '', team: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [read, setRead] = useState(chat.live ? 0 : (chat.entries.at(-1)?.id ?? 0));
+  const [read, setRead] = useState({});
   const [preview, setPreview] = useState(false);
   const root = useRef(null);
   const toggle = useRef(null);
@@ -59,10 +63,13 @@ function Chat({ chat, blocked, layout }) {
   const log = useRef(null);
   const input = useRef(null);
   const follow = useRef(true);
-  const last = chat.entries.at(-1);
+  const draft = drafts[scope];
+  const entries = chat.entries.filter((entry) => scopeOf(entry) === scope);
   const show = open && !blocked;
-  const latest = last?.id ?? 0;
-  const unread = !show && (chat.live ?? 0) > read;
+  const latest = entries.at(-1)?.id ?? 0;
+  const hasUnread = (key) => (chat.live[key] ?? 0) > (read[key] ?? 0);
+  const lastUnread = Math.max(...SCOPES.map((key) => hasUnread(key) ? chat.live[key] : 0));
+  const unread = !show && lastUnread > 0;
 
   const close = (restoreFocus = false) => {
     setOpen(false);
@@ -70,12 +77,16 @@ function Chat({ chat, blocked, layout }) {
   };
   useEffect(() => { if (blocked) setOpen(false); }, [blocked]);
   useEffect(() => {
-    if (show) { setRead(latest); setPreview(false); return undefined; }
-    if (!unread || !chat.live || blocked) return undefined;
+    if (show) {
+      setRead((current) => latest > (current[scope] ?? 0) ? { ...current, [scope]: latest } : current);
+      setPreview(false);
+      return undefined;
+    }
+    if (!unread || blocked) return undefined;
     setPreview(true);
     const timer = setTimeout(() => setPreview(false), 4500);
     return () => clearTimeout(timer);
-  }, [show, unread, chat.live, latest, blocked]);
+  }, [show, unread, lastUnread, latest, blocked, scope]);
   useLayoutEffect(() => {
     if (!show && !(preview && !blocked && unread)) return undefined;
     const surface = show ? panel.current : peek.current;
@@ -96,7 +107,7 @@ function Chat({ chat, blocked, layout }) {
   }, [show]);
   useLayoutEffect(() => {
     if (show && follow.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [show, latest]);
+  }, [show, latest, scope]);
   useEffect(() => {
     const onKey = (e) => {
       if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -123,15 +134,16 @@ function Chat({ chat, blocked, layout }) {
     setBusy(true);
     setError('');
     try {
-      await net.request('g.chat', { channel: chat.channel, text }, { timeout: 4000 });
-      setDraft((current) => current === draft ? '' : current);
+      await net.request('g.chat', { channel: chat.channel, scope, text }, { timeout: 4000 });
+      setDrafts((current) => current[scope] === draft ? { ...current, [scope]: '' } : current);
     } catch (err) {
       setError(err?.code === 'RATE' ? t('发送太快，请稍候') : t('消息未发送，请重试'));
     } finally {
       setBusy(false);
     }
   };
-  const line = (m) => html`<p key=${m.id} class=${m.playerId === myId ? 'mchat__line is-mine' : 'mchat__line'}>
+  const line = (m, withScope = false) => html`<p key=${m.id} class=${m.playerId === myId ? 'mchat__line is-mine' : 'mchat__line'}>
+    ${withScope ? html`<small class="mchat__scope">${scopeLabel(scopeOf(m))}</small>` : null}
     <b>${m.name}</b> <span>${m.text}</span>
   </p>`;
   return html`<div class="mchat" ref=${root} onKeyDown=${(e) => {
@@ -146,24 +158,36 @@ function Chat({ chat, blocked, layout }) {
       </svg>
     </button>
     <section class="mchat__panel" id="match-chat" ref=${panel} hidden=${!show} aria-label=${t('对局聊天')}>
-      <div class="mchat__head"><strong>${t('队伍通讯')}</strong>
+      <div class="mchat__head">
+        <div class="mchat__channels" role="group" aria-label=${t('聊天频道')}>
+          ${SCOPES.map((key) => html`<button key=${key} type="button" aria-pressed=${scope === key}
+            class=${scope !== key && hasUnread(key) ? 'is-unread' : ''} onClick=${() => {
+              if (key === scope) return;
+              follow.current = true;
+              setError('');
+              setScope(key);
+            }}>${scopeLabel(key)}</button>`)}
+        </div>
         <button type="button" aria-label=${t('关闭')} onClick=${() => close(true)}><${Icon} name="close" /></button>
       </div>
       <div class="mchat__log" role="log" aria-label=${t('聊天记录')} tabIndex=${0} ref=${log} onScroll=${(e) => {
         const el = e.currentTarget;
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20;
       }}>
-        ${chat.entries.length ? chat.entries.map(line) : html`<p class="mchat__empty">${t('暂无消息')}</p>`}
+        ${entries.length ? entries.map((m) => line(m)) : html`<p class="mchat__empty">${t('暂无消息')}</p>`}
       </div>
       ${!online || error ? html`<p class="mchat__status" role="status">${!online ? t('聊天连接已断开') : error}</p>` : null}
       <form class="mchat__form" onSubmit=${submit}>
         <input ref=${input} type="text" value=${draft} maxLength=${CHAT_MAX} autocomplete="off" enterKeyHint="send"
-          aria-label=${t('聊天消息')} placeholder=${t('输入消息…')} onInput=${(e) => setDraft(e.currentTarget.value)} />
+          aria-label=${t('聊天消息')} placeholder=${t('输入消息…')} onInput=${(e) => setDrafts({ ...drafts, [scope]: e.currentTarget.value })} />
         <button type="submit" disabled=${!online || busy || !chatText(draft)}>${t('发送')}</button>
       </form>
     </section>
     <div class="mchat__preview" ref=${peek} hidden=${show || blocked || !preview || !unread} aria-hidden="true">
-      ${chat.entries.filter((m) => m.id > read && m.id <= chat.live).slice(-2).map(line)}
+      ${chat.entries.filter((m) => {
+        const key = scopeOf(m);
+        return m.playerId !== myId && m.id > (read[key] ?? 0) && m.id <= (chat.live[key] ?? 0);
+      }).slice(-2).map((m) => line(m, true))}
     </div>
   </div>`;
 }

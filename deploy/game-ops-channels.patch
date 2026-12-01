@@ -1,0 +1,174 @@
+diff --git a/game_ops/public/i18n/en.json b/game_ops/public/i18n/en.json
+index 3eee50c..f594722 100644
+--- a/game_ops/public/i18n/en.json
++++ b/game_ops/public/i18n/en.json
+@@ -2,6 +2,8 @@
+   "对局聊天": "Match chat",
+   "队伍通讯": "Team comms",
+   "聊天记录": "Chat history",
++  "聊天频道": "Chat channel",
++  "我方": "Team",
+   "暂无消息": "No messages yet",
+   "聊天连接已断开": "Chat disconnected",
+   "聊天消息": "Chat message",
+diff --git a/game_ops/public/i18n/ja.json b/game_ops/public/i18n/ja.json
+index dd50ba4..04de21a 100644
+--- a/game_ops/public/i18n/ja.json
++++ b/game_ops/public/i18n/ja.json
+@@ -2,6 +2,8 @@
+   "对局聊天": "対戦チャット",
+   "队伍通讯": "チーム通信",
+   "聊天记录": "チャット履歴",
++  "聊天频道": "チャットチャンネル",
++  "我方": "味方",
+   "暂无消息": "メッセージはまだありません",
+   "聊天连接已断开": "チャット接続が切断されました",
+   "聊天消息": "チャットメッセージ",
+diff --git a/game_ops/public/i18n/ko.json b/game_ops/public/i18n/ko.json
+index 3f1ec90..3cf4445 100644
+--- a/game_ops/public/i18n/ko.json
++++ b/game_ops/public/i18n/ko.json
+@@ -2,6 +2,8 @@
+   "对局聊天": "매치 채팅",
+   "队伍通讯": "팀 통신",
+   "聊天记录": "채팅 기록",
++  "聊天频道": "채팅 채널",
++  "我方": "아군",
+   "暂无消息": "아직 메시지가 없습니다",
+   "聊天连接已断开": "채팅 연결이 끊겼습니다",
+   "聊天消息": "채팅 메시지",
+diff --git a/game_ops/public/i18n/zh-TW.json b/game_ops/public/i18n/zh-TW.json
+index 763b90d..135a733 100644
+--- a/game_ops/public/i18n/zh-TW.json
++++ b/game_ops/public/i18n/zh-TW.json
+@@ -2,6 +2,8 @@
+   "对局聊天": "對局聊天",
+   "队伍通讯": "隊伍通訊",
+   "聊天记录": "聊天記錄",
++  "聊天频道": "聊天頻道",
++  "我方": "我方",
+   "暂无消息": "暫無訊息",
+   "聊天连接已断开": "聊天連線已中斷",
+   "聊天消息": "聊天訊息",
+diff --git a/game_ops/public/index.html b/game_ops/public/index.html
+index f15eeda..d8dd3f0 100644
+--- a/game_ops/public/index.html
++++ b/game_ops/public/index.html
+@@ -56,6 +56,7 @@
+   <link rel="stylesheet" href="/css/emotes.css" />
+   <link rel="stylesheet" href="/css/devices.css" />
+   <link rel="stylesheet" href="/css/ui-theme.css" />
++  <link rel="stylesheet" href="/css/station-ui.css" />
+   <link rel="stylesheet" href="/css/official-ui.css" />
+   <link rel="stylesheet" href="/css/invasion-theme.css" />
+ 
+@@ -94,6 +95,7 @@
+ 
+   <script src="/camp.js"></script>
+ <script src="/js/boot.js"></script>
++  <script src="/suite.js"></script>
+   <script type="module" src="/js/main.js" id="sp-main"></script>
+   <script nomodule src="/js/bootLegacy.js"></script>
+ 
+diff --git a/game_ops/public/js/main.js b/game_ops/public/js/main.js
+index 7e976da..e443b28 100644
+--- a/game_ops/public/js/main.js
++++ b/game_ops/public/js/main.js
+@@ -72,6 +72,7 @@ import { installLoadoutSync, installOwnershipSync, installDiySync, installSkinsS
+ import { startBuildGuard } from './ui/buildGuard.js';
+ import { initLang, useLang, tickerText } from './ui/lang.js';
+ import { t, N_, translateWire } from '../../shared/i18n.js';
++import { appendChatEntry } from '../../shared/matchChat.js';
+ import { recordError, installTrafficMeter } from './diag.js';
+ import { installContent, installContentSet } from './content.js';
+ import { cosmetics } from './cosmetics.js';
+@@ -308,12 +309,12 @@ function wireNet() {
+     if (!s.room?.inMatch) return;
+     const current = s.match.chat;
+     if (Array.isArray(msg.entries)) {
+-      store.patch('match', { chat: { channel: msg.channel, entries: msg.entries, live: 0 } });
++      store.patch('match', { chat: { channel: msg.channel, entries: msg.entries, live: {} } });
+     } else if (current?.channel === msg.channel && msg.entry && msg.entry.id > (current.entries.at(-1)?.id ?? 0)) {
+       store.patch('match', { chat: {
+         ...current,
+-        entries: [...current.entries.slice(-39), msg.entry],
+-        live: msg.entry.playerId === s.me.playerId ? current.live : msg.entry.id,
++        entries: appendChatEntry(current.entries, msg.entry),
++        live: msg.entry.playerId === s.me.playerId ? current.live : { ...current.live, [msg.entry.scope ?? 'team']: msg.entry.id },
+       } });
+     }
+   });
+diff --git a/game_ops/public/js/screens/lobby.js b/game_ops/public/js/screens/lobby.js
+index f8773e0..e1f0640 100644
+--- a/game_ops/public/js/screens/lobby.js
++++ b/game_ops/public/js/screens/lobby.js
+@@ -790,6 +790,8 @@ const isLocalCampHost = (host) => ['localhost', '127.0.0.1', '[::1]'].includes(h
+ /** The front port routes the local invasion subdomain. LAN clients use the invasion port. */
+ export function pairedCampUrl(info, currentUrl, camp) {
+   if (camp !== 'ops' && camp !== 'monster') return null;
++  const suiteOrigin = globalThis.__SP_SUITE__?.[camp];
++  if (suiteOrigin) return new URL('/', suiteOrigin);
+   const from = new URL(currentUrl);
+   const to = new URL('/', from);
+   const invasionHost = info?.monHost || 'monster.localhost';
+@@ -826,10 +828,13 @@ export function mainLobbyReturnUrl(info, currentUrl, name) {
+   const port = info?.front;
+   if (info?.camp !== 'monster' || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+   const from = new URL(currentUrl);
+-  const to = new URL('/', from);
+-  to.hostname = from.hostname.replace(/^monster\./i, '');
+-  if (to.hostname === from.hostname && from.hostname === info.monHost) to.hostname = 'localhost';
+-  to.port = String(port);
++  const suiteOrigin = globalThis.__SP_SUITE__?.ops;
++  const to = new URL('/', suiteOrigin || from);
++  if (!suiteOrigin) {
++    to.hostname = from.hostname.replace(/^monster\./i, '');
++    if (to.hostname === from.hostname && from.hostname === info.monHost) to.hostname = 'localhost';
++    to.port = String(port);
++  }
+   if (to.origin === from.origin) return null;
+   if (name) to.searchParams.set('name', name);
+   return to.href;
+diff --git a/game_ops/server/lobby.js b/game_ops/server/lobby.js
+index 167ae5f..e6d2ad5 100644
+--- a/game_ops/server/lobby.js
++++ b/game_ops/server/lobby.js
+@@ -238,7 +238,7 @@ import { randomBytes, randomInt } from 'node:crypto';
+ import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
+ import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
+ import { encode, isErrCode, sendRaw, sendSession } from './net.js';
+-import { matchChatSnapshot, postMatchChat, startMatchChat } from './matchChat.js';
++import { matchChatSnapshot, postMatchChat, receivePublicMatchChat, startMatchChat } from './matchChat.js';
+ import { getData as defaultGetData, lookup } from './data.js';
+ import { Match as DefaultMatch } from './match/Match.js';
+ import { KITTED_CHARS } from './sim/content/kits/index.js';
+@@ -2412,9 +2412,15 @@ export class Lobby {
+     const result = postMatchChat(room, seat, msg, this.now());
+     if ('error' in result) return result;
+     this.broadcastChat(room, result);
++    if (result.entry.scope === 'all') this.campRooms?.broadcastPublicChat(room, result.entry);
+     return OK;
+   }
+ 
++  receivePublicChat(room, entry) {
++    const message = receivePublicMatchChat(room, entry);
++    if (message) this.broadcastChat(room, message);
++  }
++
+   broadcastChat(room, msg) {
+     const encoded = encode(msg);
+     for (const session of this.memberSessions(room)) {
+diff --git a/game_ops/shared/protocol.js b/game_ops/shared/protocol.js
+index e2214e0..b13efaf 100644
+--- a/game_ops/shared/protocol.js
++++ b/game_ops/shared/protocol.js
+@@ -682,7 +682,8 @@ export const C2S = {
+   'g.offerRefresh': { offerId: isId, pluginId: isId, seq: (v) => isInt(v, 0, 1000000), cardId: optional(isId), idx: (v) => isInt(v, 0, PLUGIN_OFFER_SLOTS - 1) },
+   'g.ready': { ready: isBool },
+   'g.emote': { id: (v) => EMOTES.includes(v) },
+-  'g.chat': { channel: (v) => typeof v === 'string' && /^[a-f0-9]{24}$/.test(v), text: (v) => !!chatText(v) },
++  'g.chat': { channel: (v) => typeof v === 'string' && /^[a-f0-9]{24}$/.test(v), text: (v) => !!chatText(v),
++    scope: (v) => v === 'all' || v === 'team', $optional: ['scope'] },
+   // playerId: the player tapped in the team panel (a 联防 / boss pair field shows two) — what an eliminated viewer or a
+   // spectator seat follows from then on (Match.watchPref; community report of 2026-10-06, item 56)
+   'g.watch': { fieldId: (v) => isStr(v, 32), playerId: isId, $optional: ['playerId'] },

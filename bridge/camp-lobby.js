@@ -191,6 +191,13 @@ export function connectCampLobbies(ops, monster) {
         const other = room.campGroup?.rooms[rival];
         if (other) peer.emitRoomState(other, false);
       },
+      broadcastPublicChat(room, entry) {
+        const group = room.campGroup;
+        const other = group?.rooms[rival];
+        if (group?.duel && group.rooms[camp] === room && room.match && other?.match) {
+          peer.receivePublicChat(other, entry);
+        }
+      },
       detach(room) {
         const group = room.campGroup;
         if (!group) return;

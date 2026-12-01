@@ -8,7 +8,8 @@ import { ERR, EMOTES } from '../../shared/constants.js';
 import { createRng } from '../../server/sim/rng.js';
 import { DATA, makeMatch, checkInvariants } from './harness.js';
 
-const GAME = Object.keys(C2S).filter((t) => t.startsWith('g.') && t !== 'g.leave');
+// Leave and chat are lobby operations even though they use the g.* namespace.
+const GAME = Object.keys(C2S).filter((t) => t.startsWith('g.') && t !== 'g.leave' && t !== 'g.chat');
 const BANDS = Object.keys(DATA.bands);
 const ONLY_SEED = process.env.MATCH_FUZZ_SEED === undefined ? null : Number(process.env.MATCH_FUZZ_SEED);
 assert.ok(ONLY_SEED === null || (Number.isInteger(ONLY_SEED) && ONLY_SEED >= 1 && ONLY_SEED <= 0xffffffff),

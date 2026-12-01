@@ -72,6 +72,7 @@ import { installLoadoutSync, installOwnershipSync, installDiySync, installSkinsS
 import { startBuildGuard } from './ui/buildGuard.js';
 import { initLang, useLang, tickerText } from './ui/lang.js';
 import { t, N_, translateWire } from '../../shared/i18n.js';
+import { appendChatEntry } from '../../shared/matchChat.js';
 import { recordError, installTrafficMeter } from './diag.js';
 import { installContent, installContentSet } from './content.js';
 import { cosmetics } from './cosmetics.js';
@@ -308,12 +309,12 @@ function wireNet() {
     if (!s.room?.inMatch) return;
     const current = s.match.chat;
     if (Array.isArray(msg.entries)) {
-      store.patch('match', { chat: { channel: msg.channel, entries: msg.entries, live: 0 } });
+      store.patch('match', { chat: { channel: msg.channel, entries: msg.entries, live: {} } });
     } else if (current?.channel === msg.channel && msg.entry && msg.entry.id > (current.entries.at(-1)?.id ?? 0)) {
       store.patch('match', { chat: {
         ...current,
-        entries: [...current.entries.slice(-39), msg.entry],
-        live: msg.entry.playerId === s.me.playerId ? current.live : msg.entry.id,
+        entries: appendChatEntry(current.entries, msg.entry),
+        live: msg.entry.playerId === s.me.playerId ? current.live : { ...current.live, [msg.entry.scope ?? 'team']: msg.entry.id },
       } });
     }
   });

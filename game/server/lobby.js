@@ -238,7 +238,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
 import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
-import { matchChatSnapshot, postMatchChat, startMatchChat } from './matchChat.js';
+import { matchChatSnapshot, postMatchChat, receivePublicMatchChat, startMatchChat } from './matchChat.js';
 import { getData as defaultGetData, lookup } from './data.js';
 import { Match as DefaultMatch } from './match/Match.js';
 import { KITTED_CHARS } from './sim/content/kits/index.js';
@@ -2412,7 +2412,13 @@ export class Lobby {
     const result = postMatchChat(room, seat, msg, this.now());
     if ('error' in result) return result;
     this.broadcastChat(room, result);
+    if (result.entry.scope === 'all') this.campRooms?.broadcastPublicChat(room, result.entry);
     return OK;
+  }
+
+  receivePublicChat(room, entry) {
+    const message = receivePublicMatchChat(room, entry);
+    if (message) this.broadcastChat(room, message);
   }
 
   broadcastChat(room, msg) {

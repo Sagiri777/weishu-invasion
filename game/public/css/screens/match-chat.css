@@ -7,16 +7,17 @@
 }
 .mchat__panel {
   position: absolute; z-index: 11;
-  width: min(clamp(238px, 42vw, 328px), calc(100vw - 24px)); height: clamp(124px, 23vh, 180px);
+  width: min(clamp(250px, 42vw, 352px), calc(100vw - 24px)); height: clamp(124px, 24vh, 195px);
   display: flex; flex-direction: column; overflow: hidden;
-  border: 1px solid var(--line-2); border-inline-start: 2px solid var(--mint-500);
-  background: var(--bg-1, #101614); color: var(--text-hi); box-shadow: 0 4px 18px #0008;
+  border: 1px solid var(--line-2); border-block-start: 2px solid var(--mint-500);
+  background: #101413f5; color: var(--text-hi); box-shadow: 0 4px 18px #0008;
   font-size: 13px; line-height: 1.4; text-align: start;
 }
 .mchat__panel[hidden], .mchat__preview[hidden] { display: none; }
 .mchat__head, .mchat__form { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 7px; }
 .mchat__head { justify-content: space-between; border-bottom: 1px solid var(--line); }
-.mchat__head strong { font-size: inherit; color: var(--mint-400); }
+.mchat__head { background: #080b0ae6; }
+.mchat__channels { display: flex; gap: 3px; min-width: 0; }
 .mchat__panel button {
   flex: none; display: grid; place-items: center; min-width: 28px; min-height: 26px; padding: 0 6px;
   border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text-hi); font: inherit; cursor: pointer;
@@ -24,6 +25,11 @@
 .mchat__panel button .icon { width: 15px; height: 15px; }
 .mchat__panel button:hover:not(:disabled) { border-color: var(--mint-500); color: var(--mint-400); }
 .mchat__panel button:disabled { opacity: .48; cursor: default; }
+.mchat__channels button { position: relative; min-width: 58px; padding-inline: 10px; color: var(--text-md); }
+.mchat__channels button[aria-pressed="true"],
+.mchat__channels button[aria-pressed="true"]:hover { color: #09251e; background: var(--mint-400); border-color: var(--mint-400); font-weight: 700; }
+.mchat__channels .is-unread::after { content: ""; position: absolute; top: 3px; right: 3px; width: 4px; height: 4px; background: var(--mint-400); }
+.mchat__scope { margin-inline-end: 4px; padding: 0 4px; border: 1px solid var(--line-2); color: var(--text-md); }
 .mchat__log {
   flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
   padding: 5px 8px; scrollbar-width: thin;

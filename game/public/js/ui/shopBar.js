@@ -366,7 +366,7 @@ export function useTwoTap({ editable, keys }) {
   const [armed, setArmed] = useState(null);
   const valid = armed == null || (editable && keys.has(armed));
   useEffect(() => { if (!valid) setArmed(null); }, [valid]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (armed == null) return undefined;
     const onDown = (e) => {
       const t = e.target;
