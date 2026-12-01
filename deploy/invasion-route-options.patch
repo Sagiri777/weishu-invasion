@@ -1,0 +1,147 @@
+diff --git a/server/sim/ai.js b/server/sim/ai.js
+index 9a4c9c6..936e746 100644
+--- a/server/sim/ai.js
++++ b/server/sim/ai.js
+@@ -540,11 +540,11 @@ export function compileRoute(route, rect = null) {
+  * Flow field of a WALK leg target usable from tile key `k`: the live field, else the obstacle-free one (the goal is
+  * walled off by hard blocks), else null.
+  */
+-function legField(b, r, c, k) {
++function legField(b, r, c, k, allowDiagonal) {
+   const g = b.grid;
+-  const f = g.flowField(r, c);
++  const f = g.flowField(r, c, { allowDiagonal });
+   if (k >= 0 && f.dist[k] >= 0) return f;
+-  const f2 = g.flowField(r, c, { ignoreObstacles: true });
++  const f2 = g.flowField(r, c, { allowDiagonal, ignoreObstacles: true });
+   if (k >= 0 && f2.dist[k] >= 0) return f2;
+   return null;
+ }
+@@ -565,7 +565,7 @@ function planLeg(b, e, leg) {
+     pts = [{ x: leg.c, y: leg.r }];
+   } else {
+     const k = tileKey(b, e);
+-    const f = legField(b, leg.r, leg.c, k);
++    const f = legField(b, leg.r, leg.c, k, R.allowDiagonal);
+     pts = [];
+     if (f) {
+       let x = k;
+@@ -581,7 +581,9 @@ function planLeg(b, e, leg) {
+     // The smoothed chain is line-of-sight clear from the tile CENTRE only. An enemy re-planning off-centre (pushed,
+     // released by 诱导, an obstacle change mid-segment) first steps back to its tile centre when the straight line to
+     // the first waypoint would cut a tile it cannot walk (a fence corner, a crate) — else it would walk inside it.
+-    if (f && (e.x !== k % COLS || e.y !== ((k / COLS) | 0)) && !straightClear(b.grid, e.x, e.y, pts[0])) {
++    if (f && (e.x !== k % COLS || e.y !== ((k / COLS) | 0))
++      && ((R.allowDiagonal === false && e.x !== pts[0].x && e.y !== pts[0].y)
++        || !straightClear(b.grid, e.x, e.y, pts[0]))) {
+       pts.unshift({ x: k % COLS, y: (k / COLS) | 0 });
+     }
+   }
+@@ -614,7 +616,7 @@ function tailLength(b, e, idx) {
+         const [sr, sc] = starts[i];
+         len = hypot(L.r - sr, L.c - sc);
+         if (e.motion !== 'FLY' && b.grid.inBounds(sr, sc)) {
+-          const f = legField(b, L.r, L.c, sr * COLS + sc);
++          const f = legField(b, L.r, L.c, sr * COLS + sc, R.allowDiagonal);
+           const fl = f ? b.grid.fieldLength(f, sr * COLS + sc) : Infinity;
+           if (Number.isFinite(fl)) len = fl;
+         }
+@@ -632,6 +634,8 @@ export function remainingDistance(b, e) {
+   if (!R) return 0;
+   let d = tailLength(b, e, R.legIdx + 1);
+   const leg = R.legs[R.legIdx];
++  if (R.allowDiagonal === false && e.motion !== 'FLY' && leg?.t === 'move'
++    && (!R.pts || R.version !== b.grid.version)) planLeg(b, e, leg);
+   if (leg && leg.t === 'move' && R.pts && R.ptIdx < R.pts.length) {
+     const p = R.pts[R.ptIdx];
+     d += hypot(p.x - e.x, p.y - e.y) + R.suffix[R.ptIdx];
+diff --git a/server/sim/battle/spawns.js b/server/sim/battle/spawns.js
+index 7e6c4cc..5d52927 100644
+--- a/server/sim/battle/spawns.js
++++ b/server/sim/battle/spawns.js
+@@ -117,6 +117,18 @@ export class BattleSpawns {
+     const route = opts.route ? normalizeRoute(opts.route) : this._routeFor(opts.routeIndex ?? 0);
+     let start = opts.pos ?? route?.start ?? [this.rect.r0, this.rect.c1];
+     if (!Array.isArray(start) || !Number.isFinite(start[0]) || !Number.isFinite(start[1])) start = route?.start ?? [this.rect.r0, this.rect.c1];
++    // Route.GetSpawnOffset draws X then Y from the symmetric ranges, then adds the fixed offset.
++    // Explicit positions are already world positions (e.g. a summoned enemy born at its parent).
++    if (start === route?.start && opts.pos == null && (route.spawnOffset || route.spawnRandom)) {
++      // Precounted spawns are owned by the gate, even if jitter crosses the field midpoint.
++      opts = { ...opts, ownerPlayerId: opts.ownerPlayerId ?? this._ownerForTile(start) };
++      const [dx, dy] = route.spawnOffset ?? [0, 0];
++      const [rx, ry] = route.spawnRandom ?? [0, 0];
++      // [ASSUMED] Use the simulator's existing seeded stream rather than the native RNG sequence.
++      const x = route.spawnRandom ? this.rng.range(-rx, rx) : 0;
++      const y = route.spawnRandom ? this.rng.range(-ry, ry) : 0;
++      start = [start[0] + (y + dy), start[1] + (x + dx)];
++    }
+     const R = this.rect; // spawn inside the field (same bounds as _clampPos)
+     start = [Math.max(R.r0 - 0.5, Math.min(R.r1 + 0.5, start[0])), Math.max(R.c0 - 0.5, Math.min(R.c1 + 0.5, start[1]))];
+     // multipliers: finite and ≥ 0 (hp > 0), anything else counts as 1
+@@ -159,7 +171,8 @@ export class BattleSpawns {
+     // `dmgType` null = the data's (content may arm a data-unarmed enemy: ai.js enemyAttack); `blockFree` = its 索敌不受阻挡
+     // 影响 (content: 自制投石机 — targeting.js canTargetAlly / sortAllyTargets, ai.js attackTargets)
+     e.profile = { noAttack: def.dmgType === 'none', maxTargets: 1, atkScale: 1, dmgType: null, blockFree: false };
+-    e.route = { legs: route ? compileRoute(route, this.rect) : [], legIdx: 0, pts: null, ptIdx: 0, suffix: null, version: -1, waitLeft: null };
++    e.route = { legs: route ? compileRoute(route, this.rect) : [], legIdx: 0, pts: null, ptIdx: 0, suffix: null, version: -1, waitLeft: null,
++      allowDiagonal: route?.allowDiagonal !== false };
+     if (!e.route.legs.length) {
+       const end = this.grid.specialTiles('end')[0];
+       if (end) e.route.legs.push({ t: 'move', r: end[0], c: end[1], final: true });
+diff --git a/server/sim/content/enemies/helpers.js b/server/sim/content/enemies/helpers.js
+index b959471..bc8f2ee 100644
+--- a/server/sim/content/enemies/helpers.js
++++ b/server/sim/content/enemies/helpers.js
+@@ -340,7 +340,8 @@ export function remainingRoute(e) {
+     else if (L.t === 'appear') steps.push({ t: 'appear', p: [L.r, L.c] });
+   }
+   if (!end) { const last = R.legs[R.legs.length - 1]; end = last && last.r != null ? [last.r, last.c] : [Math.round(e.y), Math.round(e.x)]; }
+-  const route = { motion: e.motion === 'FLY' ? 'FLY' : 'WALK', start: here, end, checkpoints: [] };
++  const route = { motion: e.motion === 'FLY' ? 'FLY' : 'WALK', start: here, end, checkpoints: [],
++    ...(e.route?.allowDiagonal === false ? { allowDiagonal: false } : {}) };
+   if (steps.length) route.steps = steps;
+   return route;
+ }
+diff --git a/server/sim/simdata.js b/server/sim/simdata.js
+index dd1e09f..e586ce5 100644
+--- a/server/sim/simdata.js
++++ b/server/sim/simdata.js
+@@ -391,18 +391,27 @@ function pairOf(v) {
+ /** Normalise a route (research `{m,s,e,cp}` or data `{motion,start,end,checkpoints}`) into a RouteSpec. */
+ export function normalizeRoute(r) {
+   if (!r) return null;
+-  const m = String(r.motion ?? r.m ?? 'W').toUpperCase();
++  const m = String(r.motion ?? r.m ?? r.motionMode ?? 'W').toUpperCase();
+   const motion = m.startsWith('F') ? 'FLY' : 'WALK';
+   const start = pairOf(r.start ?? r.s ?? r.startPosition);
+   const end = pairOf(r.end ?? r.e ?? r.endPosition);
++  // Route positions are [row, col], but the client's offset vectors are [x, y].
++  const xy = (v) => Array.isArray(v) ? [num(v[0]), num(v[1])] : [num(v?.x), num(v?.y)];
++  const spawnRandom = xy(r.spawnRandom ?? r.spawnRandomRange).map((v) => Math.max(0, v));
++  const spawnOffset = xy(r.spawnOffset);
+   const cps = [];
++  const route = { motion, start, end, checkpoints: cps,
++    ...(spawnRandom.some(Boolean) ? { spawnRandom } : {}),
++    ...(spawnOffset.some(Boolean) ? { spawnOffset } : {}),
++    ...((r.allowDiagonal ?? r.allowDiagonalMove) === false ? { allowDiagonal: false } : {}),
++  };
+   if (Array.isArray(r.steps) && r.steps.length) {
+     for (const st of r.steps) {
+       const t = String(st.t ?? st.type ?? 'move').toUpperCase();
+       cps.push({ type: normCpType(t), pos: pairOf(st.p ?? st.pos) ?? [0, 0], time: num(st.s ?? st.time, 0) });
+     }
+     portalAppear(cps);
+-    return { motion, start, end, checkpoints: cps };
++    return route;
+   }
+   for (const cp of r.checkpoints ?? r.cp ?? []) {
+     if (Array.isArray(cp) && typeof cp[0] === 'number') {
+@@ -415,7 +424,7 @@ export function normalizeRoute(r) {
+     }
+   }
+   portalAppear(cps);
+-  return { motion, start, end, checkpoints: cps };
++  return route;
+ }
+ 
+ /**
