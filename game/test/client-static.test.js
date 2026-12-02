@@ -567,6 +567,34 @@ describe('net.js', () => {
     assert.equal(net.status, 'reconnecting');
   });
 
+  test('an overdue heartbeat lets a queued server response arrive before closing the socket', async () => {
+    const { PING_INTERVAL_MS } = await mod('net.js');
+    let clockJump = 0;
+    const t = fakeTimers();
+    const { net, ws, sockets } = await onlineNet({ timers: t, now: () => t.now() + clockJump });
+    const socket = ws();
+    const originalPing = socket.last('ping');
+
+    // The page resumes after suspension. The timer runs before the queued WebSocket message.
+    clockJump = 30_000;
+    t.advance(PING_INTERVAL_MS);
+    assert.equal(net.status, 'online');
+    assert.notEqual(socket.last('ping').c, originalPing.c);
+    socket.recv({ t: 'pong', c: originalPing.c, s: originalPing.c });
+    t.advance(PING_INTERVAL_MS);
+    ws0Pong(socket);
+
+    // A later suspension must also keep a healthy connection, even if focus probes first.
+    t.advance(PING_INTERVAL_MS);
+    clockJump += 30_000;
+    net.probe();
+    assert.equal(net.status, 'online');
+    ws0Pong(socket);
+    assert.equal(sockets.length, 1);
+    assert.equal(socket.closedWith, null);
+    net.close();
+  });
+
   test('throttled background timers (heartbeat ~1/min) do not look like a dead socket', async () => {
     const { timers, sockets, net, ws } = await (async () => {
       const t = fakeTimers();
@@ -581,8 +609,10 @@ describe('net.js', () => {
     }
     assert.equal(sockets.length, 1, 'no reconnect churn');
     assert.equal(net.status, 'online');
-    // …but a socket that really stopped answering is still replaced (at the next late heartbeat).
-    await quiet(async () => { timers.advance(130_000); });
+    // A silent socket gets one fresh probe, even when every timer tick is late.
+    timers.advance(60_000);
+    assert.equal(net.status, 'online');
+    await quiet(async () => { timers.advance(60_000); });
     assert.equal(net.status, 'reconnecting');
   });
 

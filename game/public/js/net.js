@@ -3,8 +3,8 @@
 // - One socket at ws(s)://<host>/ws, JSON text frames `{ t, ...payload }`.
 // - Auto-reconnect with exponential backoff + jitter; a heartbeat (`ping`) measures latency and
 //   detects dead sockets (a ping left unanswered — no inbound frame at all — for DEAD_AFTER_MS ⇒
-//   close ⇒ reconnect). Measured from the oldest unanswered ping, not from the last inbound frame,
-//   so a background tab whose timers the browser throttles to ~1/min is not mistaken for dead.
+//   close ⇒ reconnect). The timeout starts at the oldest unanswered ping. If a heartbeat missed a
+//   tick, try one fresh probe to allow messages queued during suspension to arrive.
 // - On every (re)connect, once a player name is known, sends `hello {name, token, version}`;
 //   the session is "online" after `welcome`.
 // - `request(t, fields)` adds a `rid` and resolves on the matching `ok` (or any reply carrying the
@@ -163,6 +163,8 @@ export class Net {
     this._openedAt = 0;
     this._reconnectTimer = null;
     this._pingTimer = null;
+    this._lastHeartbeatAt = 0;
+    this._heartbeatRecheck = false;
     this._helloTimer = null;
     this._helloRid = null;
     this._helloSentName = null;
@@ -363,6 +365,7 @@ export class Net {
     }
     this.ws = null;
     this._unansweredSince = null;
+    this._heartbeatRecheck = false;
     this._clearTimer('_pingTimer', 'clearInterval');
     this._clearTimer('_helloTimer', 'clearTimeout');
     this._helloRid = null;
@@ -568,6 +571,7 @@ export class Net {
   _onMessage(data) {
     this._lastRx = this.now();
     this._unansweredSince = null;
+    this._heartbeatRecheck = false;
     let msg;
     try {
       msg = JSON.parse(typeof data === 'string' ? data : String(data));
@@ -648,14 +652,25 @@ export class Net {
 
   _startHeartbeat() {
     this._clearTimer('_pingTimer', 'clearInterval');
+    this._lastHeartbeatAt = this.now();
     this._pingTimer = this.timers.setInterval(() => this._heartbeat(), PING_INTERVAL_MS);
   }
 
   _heartbeat() {
     const ws = this.ws;
     if (!ws || ws.readyState !== WS_OPEN) return;
+    const now = this.now();
+    const missedTick = now - this._lastHeartbeatAt >= 2 * PING_INTERVAL_MS;
+    this._lastHeartbeatAt = now;
     const live = this.status === 'online' || this.status === 'connected';
-    if (live && this._unansweredSince != null && this.now() - this._unansweredSince > DEAD_AFTER_MS) {
+    if (live && this._unansweredSince != null && now - this._unansweredSince > DEAD_AFTER_MS) {
+      if (missedTick && !this._heartbeatRecheck) {
+        // On resume the timer can run before WebSocket messages already queued by the browser.
+        this._heartbeatRecheck = true;
+        this._unansweredSince = null;
+        this._sendPing();
+        return;
+      }
       console.warn('[net] connection silent; reconnecting');
       this._teardownSocket();
       try { ws.close(4000, 'heartbeat timeout'); } catch { /* ignore */ }

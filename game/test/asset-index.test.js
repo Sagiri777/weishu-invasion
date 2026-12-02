@@ -394,11 +394,28 @@ test('/data/local-fx.json (the official effects\' file list): served with hashed
 });
 
 test('without the index (assetIndex: false) the manifest goes out as committed and a hashed URL is served no-cache', async () => {
-  const dir = tree({ 'public/assets/a.png': 'png', 'data/assets.json': JSON.stringify({ chars: { c: { avatar: '/assets/a.png' } } }) });
+  const base = JSON.stringify({ chars: { c: { avatar: '/assets/a.png' } } }, null, 2);
+  const dir = tree({ 'public/assets/a.png': 'png', 'data/assets.json': base, 'data/local-assets.json': '{"groups":{}}' });
   const srv = await startServer({ port: 0, host: '127.0.0.1', quiet: true, publicDir: path.join(dir, 'public'), dataDir: path.join(dir, 'data'), assetIndex: false });
   try {
     assert.equal(srv.assetIndex, null);
-    assert.equal(JSON.parse((await get(srv.port, '/data/assets.json')).body).chars.c.avatar, '/assets/a.png');
+    const plain = await get(srv.port, '/data/assets.json');
+    assert.equal(plain.body.toString(), base, 'without local operator art use the original bytes');
+    const conditional = { 'If-None-Match': plain.headers.etag };
+    assert.equal((await get(srv.port, '/data/assets.json', conditional)).status, 304);
+
+    const local = path.join(dir, 'data/local-assets.json');
+    const chars = { char_002_amiya: { avatar: '/assets/local/a.png' } };
+    fs.writeFileSync(local, JSON.stringify({ chars }));
+    const merged = await get(srv.port, '/data/assets.json', conditional);
+    assert.equal(merged.status, 200);
+    assert.deepEqual(JSON.parse(merged.body).chars, { c: { avatar: '/assets/a.png' }, ...chars });
+
+    fs.rmSync(local);
+    const removed = await get(srv.port, '/data/assets.json', { 'If-None-Match': merged.headers.etag });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.toString(), base);
+    assert.equal(removed.headers.etag, plain.headers.etag);
     const r = await get(srv.port, `/assets/~${sha16(Buffer.from('png'))}/a.png`);
     assert.equal(r.status, 200);
     assert.equal(r.headers['cache-control'], 'no-cache');

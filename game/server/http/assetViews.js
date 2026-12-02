@@ -89,7 +89,8 @@ export function rewriteManifest(doc, name, index) {
     if ((name === 'assets.json' || name === 'local-assets.json') && isSpine(v)) {
       const h = model(spineUrls(v));
       const out = {};
-      for (const [k, x] of Object.entries(v)) {
+      for (const k of Object.keys(v)) {
+        const x = v[k];
         if (h && k === 'skel') out[k] = hashedPath(x, h);
         else if (h && k === 'atlas' && typeof x === 'string') out[k] = hashedPath(x, h);
         else if (h && k === 'textures' && Array.isArray(x)) out[k] = x.map((u) => (typeof u === 'string' ? hashedPath(u, h) : u));
@@ -98,12 +99,13 @@ export function rewriteManifest(doc, name, index) {
       return out;
     }
     const out = {};
-    for (const [k, x] of Object.entries(v)) out[k] = walk(x);
+    for (const k of Object.keys(v)) out[k] = walk(v[k]);
     return out;
   };
   if (name === 'local-assets.json' && isObj(doc) && isObj(doc.groups)) {
     const groups = {};
-    for (const [g, entries] of Object.entries(doc.groups)) {
+    for (const g of Object.keys(doc.groups)) {
+      const entries = doc.groups[g];
       if (g.startsWith('spine/') && isObj(entries)) {
         const names = Object.keys(entries).filter((n) => isObj(entries[n]) && typeof entries[n].path === 'string').sort();
         const [, kind, id, face] = g.split('/');
@@ -112,7 +114,8 @@ export function rewriteManifest(doc, name, index) {
         const urls = isSpine(operator) ? spineUrls(operator) : names.map((n) => entries[n].path);
         const h = urls.length ? model(urls) : null;
         groups[g] = {};
-        for (const [n, e] of Object.entries(entries)) {
+        for (const n of Object.keys(entries)) {
+          const e = entries[n];
           groups[g][n] = h && isObj(e) && typeof e.path === 'string' ? { ...e, path: hashedPath(e.path, h) } : walk(e);
         }
       } else groups[g] = walk(entries);
@@ -150,9 +153,18 @@ export function createManifestViews({ dataDir, index, log = noopLog }) {
       if (cache.delete(name)) pushModels();
       return null;
     }
-    const key = `${index?.generation || 0}|${st.size}|${st.mtimeMs}|${localStat?.size || 0}|${localStat?.mtimeMs || 0}`;
+    const key = `${indexed ? index.generation : 'plain'}|${st.size}|${st.mtimeMs}|${localStat?.size || 0}|${localStat?.mtimeMs || 0}`;
     const hit = cache.get(name);
     if (hit && hit.key === key) return hit.view;
+    const rememberPlain = () => {
+      cache.set(name, { key, view: null, models: [] });
+      if (hit?.models.length) pushModels();
+      return null;
+    };
+    const localDoc = localStat ? fsp.readFile(localFile, 'utf8').then(JSON.parse).catch(() => null) : null;
+    const local = indexed ? null : await localDoc;
+    // While the scan runs, a local manifest without operator art needs no base JSON parse.
+    if (!indexed && (!isObj(local?.chars) || !Object.keys(local.chars).length)) return rememberPlain();
     let doc;
     try {
       doc = JSON.parse(await fsp.readFile(file, 'utf8'));
@@ -162,11 +174,9 @@ export function createManifestViews({ dataDir, index, log = noopLog }) {
       pushModels();
       return null;
     }
-    if (localStat) {
-      let local;
-      try { local = JSON.parse(await fsp.readFile(localFile, 'utf8')); } catch { /* optional local art */ }
-      const merged = mergeLocalChars(doc, local);
-      if (!indexed && merged === doc) return null;
+    if (localDoc) {
+      const merged = mergeLocalChars(doc, indexed ? await localDoc : local);
+      if (!indexed && merged === doc) return rememberPlain();
       doc = merged;
     }
     // one synchronous step: the view and the model lists the index checks a model's URLs against
