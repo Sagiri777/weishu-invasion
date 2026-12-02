@@ -102,8 +102,8 @@ def apply_overlays(target):
 def edit(path, changes):
     source = path.read_text(encoding="utf-8")
     result = source
-    for old, new in changes:
-        if new not in result:
+    for old, new, *marker in changes:
+        if (marker[0] if marker else new) not in result:
             result = replace_once(result, old, new)
     if result != source:
         path.write_text(result, encoding="utf-8")
@@ -111,14 +111,48 @@ def edit(path, changes):
 
 def apply_route_options(target):
     """Apply the source simulator's route changes to both pinned camps."""
-    patch = str(SOURCE / "deploy" / "invasion-route-options.patch")
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)}
     for camp in sorted(CAMPS):
         command = ["git", "-c", "core.whitespace=cr-at-eol", "apply", "--no-index",
                    "--ignore-space-change", f"--directory={camp}"]
-        if subprocess.run([*command, "--reverse", "--check", patch], cwd=target, env=env,
-                          capture_output=True).returncode != 0:
-            subprocess.run([*command, patch], cwd=target, env=env, check=True)
+        latest = "invasion-route-checkpoints.patch"
+        # The last patch edits lines introduced by the older patches, so their reverse checks no longer match.
+        if subprocess.run([*command, "--reverse", "--check", str(SOURCE / "deploy" / latest)],
+                          cwd=target, env=env, capture_output=True).returncode == 0:
+            continue
+        for name in ("invasion-route-options.patch", "invasion-route-patrol.patch", "invasion-route-ground-tiles.patch", latest):
+            patch = str(SOURCE / "deploy" / name)
+            if subprocess.run([*command, "--reverse", "--check", patch], cwd=target, env=env,
+                              capture_output=True).returncode != 0:
+                subprocess.run([*command, patch], cwd=target, env=env, check=True)
+
+
+def apply_network_update(target):
+    rel = "public/js/net.js"
+    for camp in sorted(CAMPS):
+        shutil.copyfile(SOURCE / "game" / rel, target / camp / rel)
+
+
+def apply_http_update(target):
+    rel = "server/http/assetViews.js"
+    supported = {
+        "cf8aefb34528e7ea55e84ec60b58b1f582b10b5f76d664bda36f70ca028ad1b3",  # pinned release
+        "909f6f355426aaeedc02be51b0ad0bfb6247aa2f424f62517d06aa8c17409ae2",  # previous update (LF)
+        "493340f5f36a3c611af65685bf5c37c03eaa425530a6b1d598aec14dc72779d5",  # previous update (CRLF)
+    }
+    source = SOURCE / "game" / rel
+    installed = digest(source)
+    pending = []
+    for camp in sorted(CAMPS):
+        out = target / camp / rel
+        current = digest(out)
+        if current == installed:
+            continue
+        if current not in supported:
+            raise ValueError(f"Unexpected release file: {out}")
+        pending.append(out)
+    for out in pending:
+        shutil.copyfile(source, out)
 
 
 def apply_room_rules(target):
@@ -137,18 +171,22 @@ def apply_room_rules(target):
              "'room.setAiTakeover': { on: isBool },\n  'room.setSuiteRule': { rule: isId, on: isBool },"),
         ])
         edit(root / "server/lobby.js", [
-            ("import { matchChatSnapshot", "import { changeInvasionRule, selectedRules } from '../../bridge/invasion-room-rules.js';\nimport { matchChatSnapshot"),
+            ("import { matchChatSnapshot",
+             "import { changeInvasionRule, selectedRules } from '../../bridge/invasion-room-rules.js';\nimport { matchChatSnapshot",
+             "import { changeInvasionRule, selectedRules } from '../../bridge/invasion-room-rules.js';"),
             ("t: 'room.state',\n", "t: 'room.state',\n      ...(selectedRules(this) ? { suiteRules: selectedRules(this) } : {}),\n"),
             ("case 'room.setAiTakeover':", "case 'room.setSuiteRule': return changeInvasionRule(this, this.roomOf(session), session, msg.rule, msg.on, ERR);\n      case 'room.setAiTakeover':"),
             ("const room = new Room(code, mode, difficulty, this.now(), version);",
-             "const room = new Room(code, mode, difficulty, this.now(), version);\n    if (this.suiteRulesEnabled) room.suiteRules = [];"),
+             "const room = new Room(code, mode, difficulty, this.now(), version);\n    if (this.suiteRulesEnabled) room.suiteRules = [];",
+             "if (this.suiteRulesEnabled) room.suiteRules = [];"),
             ("...(duel ? { duel } : {}),", "...(duel ? { duel } : {}),\n        ...(selectedRules(room)?.length ? { suiteRules: selectedRules(room) } : {}),"),
         ])
         edit(root / "server/match/host/proxy.js", [
             ("if (opts.duel) out.duel = opts.duel;", "if (opts.duel) out.duel = opts.duel;\n  if (opts.suiteRules?.length) out.suiteRules = opts.suiteRules;"),
         ])
         edit(root / "server/match/Match.js", [
-            ("import { SharedPool,", "import { invasionRuleData } from '../../../bridge/invasion-room-rules.js';\nimport { SharedPool,"),
+            ("import { SharedPool,", "import { invasionRuleData } from '../../../bridge/invasion-room-rules.js';\nimport { SharedPool,",
+             "import { invasionRuleData } from '../../../bridge/invasion-room-rules.js';"),
             ("this.data = opts.data && typeof opts.data === 'object' ? opts.data : {};",
              "this.data = invasionRuleData(opts.data && typeof opts.data === 'object' ? opts.data : {}, opts.suiteRules);"),
         ])
@@ -165,6 +203,49 @@ def apply_room_rules(target):
             ("export function classOf(gd, enemyKey)", "import { removedEnemy } from '../../../bridge/invasion-room-rules.js';\n\nexport function classOf(gd, enemyKey)"),
         ])
         if camp == "game_ops":
+            edit(root / "server/lobby.js", [
+                ("import { changeInvasionRule, selectedRules }",
+                 "import { operatorRulePatch } from '../../bridge/invasion-room-rules.js';\n"
+                 "import { changeInvasionRule, selectedRules }"),
+                ("    if (this.suiteRulesEnabled) room.suiteRules = [];",
+                 "    if (this.suiteRulesEnabled) room.suiteRules = [];\n"
+                 "    room.suitePatch = () => room.modded ? undefined : operatorRulePatch(this.dataFor(room), selectedRules(room));"),
+                ("    room.modeId = source.modeId;",
+                 "    room.modeId = source.modeId;\n"
+                 "    room.suitePatch = () => room.modded ? undefined : operatorRulePatch(this.dataFor(room), selectedRules(room));"),
+            ])
+            edit(root / "server/match/Match.js", [
+                ("import { invasionRuleData }",
+                 "import { applyOperatorPatch, operatorRulePatch } from '../../../bridge/invasion-room-rules.js';\n"
+                 "import { invasionRuleData }"),
+                ("    if (this.data.config?.version && !Object.hasOwn(this.data.config.modes || {}, this.modeId)) {",
+                 "    this.suitePatch = opts.kitted ? undefined : operatorRulePatch(this.data, opts.suiteRules);\n"
+                 "    this.data = applyOperatorPatch(this.data, this.suitePatch);\n"
+                 "    if (this.data.config?.version && !Object.hasOwn(this.data.config.modes || {}, this.modeId)) {"),
+                ("    this.simPool = opts.simPool || null;", "    this.simPool = this.suitePatch ? null : opts.simPool || null;"),
+            ])
+            edit(root / "server/match/effectsMeta.js", [
+                ("import { commandMetaHandler, openSkillChangeDraft }",
+                 "import { bandMetaHandler } from '../sim/content/bands/meta.js';\n"
+                 "import { commandMetaHandler, openSkillChangeDraft }"),
+                ("        const h = commandMetaHandler(ps) ?? reg.get(key) ?? reg.get(`band:${this.m.gd.band(ps.bandId)?.effectRef}`);",
+                 "        const custom = this.m.suitePatch?.bands?.[ps.bandId];\n"
+                 "        const h = commandMetaHandler(ps) ?? (custom ? bandMetaHandler(ps.bandId, custom)\n"
+                 "          : reg.get(key) ?? reg.get(`band:${this.m.gd.band(ps.bandId)?.effectRef}`));"),
+            ])
+            edit(root / "server/match/pool.js", [
+                ("return bond && ((gd.allianceCoreDraw && bond.isCore) || Number(bond.weight) > 0)",
+                 "return bond && !bond.suiteRestored && ((gd.allianceCoreDraw && bond.isCore) || Number(bond.weight) > 0)"),
+            ])
+            edit(root / "server/sim/content/bands/meta.js", [
+                ("K.band_cost_coin_reach_cnt_gain_chess_from_pool = (ps) => ({",
+                 "K.suite_equip_buy_discount = ([p]) => ({\n"
+                 "  onPrice(ctx, ev) {\n"
+                 "    if (ev.kind === 'item') ctx.modifyPrice(-p.count);\n"
+                 "  },\n"
+                 "});\n\n"
+                 "K.band_cost_coin_reach_cnt_gain_chess_from_pool = (ps) => ({"),
+            ])
             edit(waves, [
                 ("const spawns = j.spawns.map((s, i) => {", "const spawns = j.spawns.filter(s => s && !removedEnemy(gd, s.enemyKey)).map((s, i) => {"),
             ])
@@ -172,6 +253,8 @@ def apply_room_rules(target):
 
 def apply_frontend_performance(target):
     """Keep the pinned camp clients in step with the Alliance renderer and boot."""
+    patch = str(SOURCE / "deploy" / "invasion-render-budget.patch")
+    env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)}
     for camp in sorted(CAMPS):
         root = target / camp / "public/js"
         entry = root / "main.js"
@@ -186,6 +269,8 @@ def apply_frontend_performance(target):
                                   "await Promise.all([connectWhenReady, langReady]);")
             entry.write_text(source, encoding="utf-8")
         edit(root / "render/app.js", [
+            ("  function updateBackdrop(t) {\n    const { height } = size();",
+             "  function updateBackdrop(t) {\n    if (!backdrop.visible) return;\n    const { height } = vp;"),
             ("let vp = { width: s0.width, height: s0.height };   // viewport (CSS px) of this frame: unit culling",
              "const vp = { ...s0 };   // viewport (CSS px) for unit culling, updated by resize()"),
             ("    vp.width = Math.max(1, host.clientWidth || 1); vp.height = Math.max(1, host.clientHeight || 1);\n"
@@ -201,6 +286,13 @@ def apply_frontend_performance(target):
              "  function resize() {\n    if (destroyed) return;\n    const sz = size();\n"
              "    vp.width = sz.width;\n    vp.height = sz.height;"),
         ])
+        command = ["git", "-c", "core.whitespace=cr-at-eol", "apply", "--no-index",
+                   "--ignore-space-change", f"--directory={camp}"]
+        if subprocess.run([*command, "--reverse", "--check", patch], cwd=target, env=env,
+                          capture_output=True).returncode != 0:
+            subprocess.run([*command, patch], cwd=target, env=env, check=True)
+        rel = "render/app/frameBudget.js"
+        shutil.copyfile(SOURCE / "game/public/js" / rel, root / rel)
 
 
 def main():
@@ -211,7 +303,9 @@ def main():
     refresh = parser.add_mutually_exclusive_group()
     refresh.add_argument("--refresh-room-rules", metavar="TARGET", type=Path)
     refresh.add_argument("--refresh-frontend", metavar="TARGET", type=Path)
+    refresh.add_argument("--refresh-network", metavar="TARGET", type=Path)
     refresh.add_argument("--refresh-route-options", metavar="TARGET", type=Path)
+    refresh.add_argument("--refresh-http", metavar="TARGET", type=Path)
     args = parser.parse_args()
     if args.refresh_room_rules:
         if args.release or args.target or args.assets_only:
@@ -223,10 +317,20 @@ def main():
             parser.error("--refresh-frontend is used on its own")
         apply_frontend_performance(args.refresh_frontend)
         return
+    if args.refresh_network:
+        if args.release or args.target or args.assets_only:
+            parser.error("--refresh-network is used on its own")
+        apply_network_update(args.refresh_network)
+        return
     if args.refresh_route_options:
         if args.release or args.target or args.assets_only:
             parser.error("--refresh-route-options is used on its own")
         apply_route_options(args.refresh_route_options)
+        return
+    if args.refresh_http:
+        if args.release or args.target or args.assets_only:
+            parser.error("--refresh-http is used on its own")
+        apply_http_update(args.refresh_http)
         return
     if not args.release or not args.target:
         parser.error("release and target are required for a clean install")
@@ -239,6 +343,8 @@ def main():
     apply_room_rules(args.target)
     apply_frontend_performance(args.target)
     apply_route_options(args.target)
+    apply_network_update(args.target)
+    apply_http_update(args.target)
     for camp in sorted(CAMPS):
         for rel, expected in PATCHES.items():
             target = args.target / camp / rel
