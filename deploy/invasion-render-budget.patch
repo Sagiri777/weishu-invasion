@@ -1,0 +1,130 @@
+diff --git a/public/js/render/app.js b/public/js/render/app.js
+index 128fd1d..7d88d82 100644
+--- a/public/js/render/app.js
++++ b/public/js/render/app.js
+@@ -172,2 +172,3 @@ import { boardPreference, switchableBox, bandFor, fieldRows, boardArea, viewKind
+ import { renderInfo, FORCED_EXIT, showsDeathFx } from './app/info.js';
++import { createFrameBudget } from './app/frameBudget.js';
+ import { resolveAssets, makeData, withTimeout, QUALITY_RES, BOARD_RES, releaseGl } from './app/host.js';
+@@ -224,4 +225,10 @@ export async function createFieldView(host, options = {}) {
+   const size = () => ({ width: Math.max(1, host.clientWidth || 1), height: Math.max(1, host.clientHeight || 1) });
+-  const dpr = () => Math.min(globalThis.devicePixelRatio || 1, QUALITY_RES[settings.quality] || 2);
+-  const boardDpr = () => Math.min(globalThis.devicePixelRatio || 1, BOARD_RES[settings.quality] || 2);
++  const budget = createFrameBudget(3);
++  // The two canvases are composited at their CSS size; HUD and hit regions keep their resolution.
++  const actorRes = [Infinity, 1.15, 0.75, 0.5];
++  const terrainRes = [Infinity, 0.9, 0.55, 0.4];
++  const terrainFps = [60, 30, 20, 15];
++  const dpr = () => Math.min(globalThis.devicePixelRatio || 1, QUALITY_RES[settings.quality] || 2, actorRes[budget.level]);
++  const boardDpr = () => Math.min(globalThis.devicePixelRatio || 1, BOARD_RES[settings.quality] || 2, terrainRes[budget.level]);
++  const boardQuality = () => budget.level >= 2 ? 'low' : settings.quality;
+   const s0 = size();
+@@ -466,2 +473,3 @@ export async function createFieldView(host, options = {}) {
+   let board3dError = null;
++  let boardFrameAt = -Infinity, drawnBoard, drawnStage;
+   // lost-context recovery: the THREE module + art pack of the last 3D board, the pending retry, failures so far
+@@ -490,3 +498,3 @@ export async function createFieldView(host, options = {}) {
+       const b = new BoardScene(THREE, pack, {
+-        canvas: c3, antialias: settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: settings.quality !== 'low',
++        canvas: c3, preserveDrawingBuffer: true, antialias: false, shadows: boardQuality() !== 'low',
+       });
+@@ -494,2 +502,3 @@ export async function createFieldView(host, options = {}) {
+       b.resize(sz.width, sz.height, boardDpr());
++      b.setSceneDetail(budget.level < 3);
+       board3d = b;
+@@ -2106,5 +2115,5 @@ export async function createFieldView(host, options = {}) {
+   const vp = { ...s0 };   // viewport (CSS px) for unit culling, updated by resize()
+-  let culledCount = 0, visibleCount = 0, visibleSpines = 0;
++  let culledCount = 0, visibleSpines = 0;
+   // Adaptive load level 0–3. On high, the first step reduces cosmetic effects before slowing any more models.
+-  let loadLevel = 0, slowFor = 0, fastFor = 0;
++  let loadLevel = 0;
+   function unitLoadLevel() {
+@@ -2112,10 +2121,2 @@ export async function createFieldView(host, options = {}) {
+   }
+-  function adaptLoad(dtRaw) {
+-    if (!(dtRaw > 0) || dtRaw > 0.25 || globalThis.document?.hidden) return;
+-    const busy = visibleCount > 8;
+-    if (frameMs > 19.5 && busy) { slowFor += dtRaw; fastFor = 0; }
+-    else if (frameMs < 17.6) { fastFor += dtRaw; slowFor = 0; }
+-    if (slowFor > 1 && loadLevel < 3) { loadLevel++; slowFor = 0; fastFor = 0; impInterval = pickImpostorInterval(); }
+-    else if (loadLevel > 0 && (fastFor > 6 * loadLevel || !busy && fastFor > 2)) { loadLevel--; fastFor = 0; impInterval = pickImpostorInterval(); }
+-  }
+   // Crowded fields render skeletons through staggered RenderTexture impostors (units.js): the interval grows with
+@@ -2129,3 +2130,2 @@ export async function createFieldView(host, options = {}) {
+     culledCount = 0;
+-    visibleCount = 0;
+     visibleSpines = 0;
+@@ -2135,3 +2135,2 @@ export async function createFieldView(host, options = {}) {
+       else if (v.root?.visible !== false) {
+-        visibleCount++;
+         if (v.actor && v.spineReady) visibleSpines++;
+@@ -2142,3 +2141,2 @@ export async function createFieldView(host, options = {}) {
+       if (v.culled) culledCount++;
+-      else if (!penHidden) visibleCount++;
+     }
+@@ -2171,5 +2169,9 @@ export async function createFieldView(host, options = {}) {
+     frame.playbackT = playbackT;
+-    if (dtRaw < 0.25) frameMs = frameMs * 0.9 + dtRaw * 1000 * 0.1;
++    if (dtRaw > 0) frameMs = frameMs * 0.9 + Math.min(dtRaw * 1000, 600) * 0.1;
+     fps = 1000 / Math.max(1, frameMs);
+-    adaptLoad(dtRaw);
++    if (!globalThis.document?.hidden && budget.sample(dtRaw * 1000)) {
++      loadLevel = budget.level;
++      impInterval = pickImpostorInterval();
++      resize();
++    }
+     clock += dt;
+@@ -2185,3 +2187,9 @@ export async function createFieldView(host, options = {}) {
+         if (board3d.lost) onBoard3dLost();
+-        else board3d.render(cam, clock);
++        else if (drawnBoard !== board3d || drawnStage !== board3d.stageKey || board3d.camRef !== cam ||
++            board3d.camVersion !== cam.version || now - boardFrameAt >= 1000 / terrainFps[budget.level] - 1) {
++          board3d.render(cam, clock);
++          boardFrameAt = now;
++          drawnBoard = board3d;
++          drawnStage = board3d.stageKey;
++        }
+       }
+@@ -2269,2 +2277,5 @@ export async function createFieldView(host, options = {}) {
+     app.renderer.resize(sz.width, sz.height);
++    board3d?.setQuality(boardQuality());
++    // Keep the detailed scene off through one recovery step to avoid rebuilding it repeatedly.
++    if (budget.level !== 2) board3d?.setSceneDetail(budget.level < 3);
+     board3d?.resize(sz.width, sz.height, boardDpr());
+@@ -2311,2 +2322,4 @@ export async function createFieldView(host, options = {}) {
+   const onVisible = () => {
++    budget.reset();
++    lastNow = performance.now();
+     if (destroyed || globalThis.document?.visibilityState !== 'visible') return;
+@@ -2457,3 +2470,2 @@ export async function createFieldView(host, options = {}) {
+         sampleVisibleLoad();
+-        board3d?.setQuality?.(settings.quality);
+         resize();
+diff --git a/public/js/render/board3d/scene.js b/public/js/render/board3d/scene.js
+index 8239417..035e31b 100644
+--- a/public/js/render/board3d/scene.js
++++ b/public/js/render/board3d/scene.js
+@@ -247,2 +247,3 @@ export class BoardScene {
+     this.official = null;
++    this.sceneDetail = true;
+     this.sceneWater = [];
+@@ -358,3 +359,3 @@ export class BoardScene {
+     if (this.destroyed) return;
+-    const official = stage ? this.scenePacks.get(stage.id) || null : null;
++    const official = stage && this.sceneDetail ? this.scenePacks.get(stage.id) || null : null;
+     const key = stage ? `${stage.id || ''}|${official ? official.key : ''}|${(stage.rows || []).join('/')}|${JSON.stringify((stage.devices || []).map((d) => [d.key, d.pos, d.active, d.dir]))}` : '';
+@@ -397,2 +398,8 @@ export class BoardScene {
+ 
++  setSceneDetail(on) {
++    if (this.sceneDetail === on) return;
++    this.sceneDetail = on;
++    if (this.stage && this.scenePacks.has(this.stage.id)) this.setStage(this.stage);
++  }
++
+   /** Use (or drop, with null) the official scene of stage `id`; rebuilds when that stage is the current one. */
+@@ -404,3 +411,3 @@ export class BoardScene {
+     if (pack) this.scenePacks.set(id, pack); else this.scenePacks.delete(id);
+-    if (this.stage && this.stage.id === id) { this.stageKey = null; this.setStage(this.stage); }
++    if (this.sceneDetail && this.stage && this.stage.id === id) { this.stageKey = null; this.setStage(this.stage); }
+     return true;

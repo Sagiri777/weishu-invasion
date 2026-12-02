@@ -170,6 +170,7 @@ import { pieceDirOf, pickUnitOf } from './app/pick.js';
 import { CAMERA_MS, BOARD3D_STABLE_MS, BOARD3D_RETRY_MS, PEN_CAMERA_MS, RANGE_GROUPS, LEADER_HIT_STYLE, DRAG_HOLD_TILES, CHAIN_KINDS, DROP_PENDING_MS, DEPLOY_REPLAY_MS } from './app/tune.js';
 import { boardPreference, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView, fieldStage, INVASION_PREP_RECT, invasionPrepCamera } from './app/view.js';
 import { renderInfo, FORCED_EXIT, showsDeathFx } from './app/info.js';
+import { createFrameBudget } from './app/frameBudget.js';
 import { resolveAssets, makeData, withTimeout, QUALITY_RES, BOARD_RES, releaseGl } from './app/host.js';
 import { t } from '../../../shared/i18n.js';
 
@@ -222,8 +223,14 @@ export async function createFieldView(host, options = {}) {
   signal?.throwIfAborted();
 
   const size = () => ({ width: Math.max(1, host.clientWidth || 1), height: Math.max(1, host.clientHeight || 1) });
-  const dpr = () => Math.min(globalThis.devicePixelRatio || 1, QUALITY_RES[settings.quality] || 2);
-  const boardDpr = () => Math.min(globalThis.devicePixelRatio || 1, BOARD_RES[settings.quality] || 2);
+  const budget = createFrameBudget(3);
+  // The two canvases are composited at their CSS size; HUD and hit regions keep their resolution.
+  const actorRes = [Infinity, 1.15, 0.75, 0.5];
+  const terrainRes = [Infinity, 0.9, 0.55, 0.4];
+  const terrainFps = [60, 30, 20, 15];
+  const dpr = () => Math.min(globalThis.devicePixelRatio || 1, QUALITY_RES[settings.quality] || 2, actorRes[budget.level]);
+  const boardDpr = () => Math.min(globalThis.devicePixelRatio || 1, BOARD_RES[settings.quality] || 2, terrainRes[budget.level]);
+  const boardQuality = () => budget.level >= 2 ? 'low' : settings.quality;
   const s0 = size();
   // Construction is synchronous until the complete view can own cancellation. If setup throws,
   // dispose only the resources acquired by this attempt, never another view's host contents.
@@ -464,6 +471,7 @@ export async function createFieldView(host, options = {}) {
   let board3d = null;          // BoardScene while the 3D board is on
   let board3dCanvas = null;
   let board3dError = null;
+  let boardFrameAt = -Infinity, drawnBoard, drawnStage;
   // lost-context recovery: the THREE module + art pack of the last 3D board, the pending retry, failures so far
   const recover = { THREE: null, pack: null, timer: 0, tries: 0, since: 0, off: false, count: 0 };
   setupCleanup.push(() => { clearTimeout(recover.timer); disable3d(); });
@@ -488,10 +496,11 @@ export async function createFieldView(host, options = {}) {
       host.insertBefore(c3, canvas);
       board3dCanvas = c3;
       const b = new BoardScene(THREE, pack, {
-        canvas: c3, antialias: settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: settings.quality !== 'low',
+        canvas: c3, preserveDrawingBuffer: true, antialias: false, shadows: boardQuality() !== 'low',
       });
       const sz = size();
       b.resize(sz.width, sz.height, boardDpr());
+      b.setSceneDetail(budget.level < 3);
       board3d = b;
       tiles.setExternal(true);
       backdrop.visible = false;
@@ -748,7 +757,8 @@ export async function createFieldView(host, options = {}) {
   }
 
   function updateBackdrop(t) {
-    const { height } = size();
+    if (!backdrop.visible) return;
+    const { height } = vp;
     // horizon ≈ projection of the far rows; mountains sit behind the board
     const horizon = Math.max(0, cam.project(cam.tx, cam.ty + 16, 0).y);
     bgMountains.position.set(0, Math.min(height * 0.35, horizon) - 150);
@@ -2104,19 +2114,11 @@ export async function createFieldView(host, options = {}) {
   // busiest frame 20–66% above that (16–48 units, intervals 2–6) and set the frame-time peaks of a crowded battle.
   let impSlot = 0;
   let vp = { width: s0.width, height: s0.height };   // viewport (CSS px) of this frame: unit culling
-  let culledCount = 0, visibleCount = 0, visibleSpines = 0;
+  let culledCount = 0, visibleSpines = 0;
   // Adaptive load level 0–3. On high, the first step reduces cosmetic effects before slowing any more models.
-  let loadLevel = 0, slowFor = 0, fastFor = 0;
+  let loadLevel = 0;
   function unitLoadLevel() {
     return settings.quality === 'high' ? Math.max(0, loadLevel - 1) : loadLevel;
-  }
-  function adaptLoad(dtRaw) {
-    if (!(dtRaw > 0) || dtRaw > 0.25 || globalThis.document?.hidden) return;
-    const busy = visibleCount > 8;
-    if (frameMs > 19.5 && busy) { slowFor += dtRaw; fastFor = 0; }
-    else if (frameMs < 17.6) { fastFor += dtRaw; slowFor = 0; }
-    if (slowFor > 1 && loadLevel < 3) { loadLevel++; slowFor = 0; fastFor = 0; impInterval = pickImpostorInterval(); }
-    else if (loadLevel > 0 && (fastFor > 6 * loadLevel || !busy && fastFor > 2)) { loadLevel--; fastFor = 0; impInterval = pickImpostorInterval(); }
   }
   // Crowded fields render skeletons through staggered RenderTexture impostors (units.js): the interval grows with
   // the number of Spine units so the per-frame vertex work stays roughly constant (hysteresis: re-evaluated
@@ -2127,20 +2129,17 @@ export async function createFieldView(host, options = {}) {
   let clipAllowed = true;
   function sampleVisibleLoad() {
     culledCount = 0;
-    visibleCount = 0;
     visibleSpines = 0;
     let clipped = 0;
     for (const v of views.values()) {
       if (v.culled) culledCount++;
       else if (v.root?.visible !== false) {
-        visibleCount++;
         if (v.actor && v.spineReady) visibleSpines++;
         if (v.actor?.clipped && v.alive !== false) clipped++;
       }
     }
     for (const v of penViews.values()) {
       if (v.culled) culledCount++;
-      else if (!penHidden) visibleCount++;
     }
     clipAllowed = settings.quality === 'high' && clipped <= 1;
     impInterval = pickImpostorInterval();
@@ -2169,9 +2168,13 @@ export async function createFieldView(host, options = {}) {
     const playbackT = opts.playbackTime?.();
     const dt = Number.isFinite(playbackT) ? Math.max(0, playbackT - (frame.playbackT ?? playbackT)) : Math.min(0.1, Math.max(0, dtRaw));
     frame.playbackT = playbackT;
-    if (dtRaw < 0.25) frameMs = frameMs * 0.9 + dtRaw * 1000 * 0.1;
+    if (dtRaw > 0) frameMs = frameMs * 0.9 + Math.min(dtRaw * 1000, 600) * 0.1;
     fps = 1000 / Math.max(1, frameMs);
-    adaptLoad(dtRaw);
+    if (!globalThis.document?.hidden && budget.sample(dtRaw * 1000)) {
+      loadLevel = budget.level;
+      impInterval = pickImpostorInterval();
+      resize();
+    }
     vp.width = Math.max(1, host.clientWidth || 1); vp.height = Math.max(1, host.clientHeight || 1);
     clock += dt;
     if ((globalThis.devicePixelRatio || 1) !== lastDpr) { lastDpr = globalThis.devicePixelRatio || 1; resize(); }
@@ -2183,7 +2186,13 @@ export async function createFieldView(host, options = {}) {
       if (flying && mode === 'prep' && drag.dragging) drag.refresh();
       if (board3d) {
         if (board3d.lost) onBoard3dLost();
-        else board3d.render(cam, clock);
+        else if (drawnBoard !== board3d || drawnStage !== board3d.stageKey || board3d.camRef !== cam ||
+            board3d.camVersion !== cam.version || now - boardFrameAt >= 1000 / terrainFps[budget.level] - 1) {
+          board3d.render(cam, clock);
+          boardFrameAt = now;
+          drawnBoard = board3d;
+          drawnStage = board3d.stageKey;
+        }
       }
       tiles.project(cam);
       updateBackdrop(clock);
@@ -2267,6 +2276,9 @@ export async function createFieldView(host, options = {}) {
       ctx.impostors = impostors = new ImpostorAtlas(app.renderer);
     }
     app.renderer.resize(sz.width, sz.height);
+    board3d?.setQuality(boardQuality());
+    // Keep the detailed scene off through one recovery step to avoid rebuilding it repeatedly.
+    if (budget.level !== 2) board3d?.setSceneDetail(budget.level < 3);
     board3d?.resize(sz.width, sz.height, boardDpr());
     layoutBackdrop();
     const target = targetCamera(camKind, camOpts);
@@ -2309,6 +2321,8 @@ export async function createFieldView(host, options = {}) {
   const offAssets = typeof assets.onChange === 'function' ? assets.onChange(onAssets) : null;
   setupCleanup.push(() => offAssets?.());
   const onVisible = () => {
+    budget.reset();
+    lastNow = performance.now();
     if (destroyed || globalThis.document?.visibilityState !== 'visible') return;
     retryBoard();
     if (assets.loaded === false && typeof assets.ready === 'function') assets.ready();
@@ -2455,7 +2469,6 @@ export async function createFieldView(host, options = {}) {
       if (typeof s.officialFx === 'string' && s.officialFx !== settings.officialFx) { settings.officialFx = s.officialFx; syncOfficialFx(); }
       if (q !== settings.quality) {
         sampleVisibleLoad();
-        board3d?.setQuality?.(settings.quality);
         resize();
       }
     },

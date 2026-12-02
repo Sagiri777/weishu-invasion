@@ -245,6 +245,7 @@ export class BoardScene {
     this.scenePacks = new Map();   // stage id → official scene pack (setScenePack)
     this.sceneRes = new Map();     // pack key → { tex, lm, mats } GPU resources (kept across rebuilds)
     this.official = null;
+    this.sceneDetail = true;
     this.sceneWater = [];
     this.area = AREAS.normal;
     this.areaKey = areaKey(AREAS.normal);
@@ -356,7 +357,7 @@ export class BoardScene {
   /** Rebuild everything for a stage (no-op when the same stage object/grid is set again). */
   setStage(stage) {
     if (this.destroyed) return;
-    const official = stage ? this.scenePacks.get(stage.id) || null : null;
+    const official = stage && this.sceneDetail ? this.scenePacks.get(stage.id) || null : null;
     const key = stage ? `${stage.id || ''}|${official ? official.key : ''}|${(stage.rows || []).join('/')}|${JSON.stringify((stage.devices || []).map((d) => [d.key, d.pos, d.active, d.dir]))}` : '';
     if (key === this.stageKey) return;
     this.stageKey = key;
@@ -395,6 +396,12 @@ export class BoardScene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
+  setSceneDetail(on) {
+    if (this.sceneDetail === on) return;
+    this.sceneDetail = on;
+    if (this.stage && this.scenePacks.has(this.stage.id)) this.setStage(this.stage);
+  }
+
   /** Use (or drop, with null) the official scene of stage `id`; rebuilds when that stage is the current one. */
   setScenePack(id, pack) {
     if (this.destroyed || typeof id !== 'string' || !id) return false;
@@ -402,7 +409,7 @@ export class BoardScene {
     if (prev === (pack || null)) return false;
     if (prev) this._disposeScene(prev);
     if (pack) this.scenePacks.set(id, pack); else this.scenePacks.delete(id);
-    if (this.stage && this.stage.id === id) { this.stageKey = null; this.setStage(this.stage); }
+    if (this.sceneDetail && this.stage && this.stage.id === id) { this.stageKey = null; this.setStage(this.stage); }
     return true;
   }
 
