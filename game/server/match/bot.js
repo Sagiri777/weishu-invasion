@@ -99,6 +99,8 @@ import { refineFormationSteps } from './botFormationCandidates.js';
 import { ASPD_MIN, COLS as SIM_COLS, TICK } from '../sim/constants.js';
 import { rehearsalCap, RehearsalRun } from '../sim/rehearsal.js';
 import { Grid } from '../sim/grid.js';
+import { compileRoute } from '../sim/ai.js';
+import { normalizeRoute } from '../sim/simdata.js';
 import { deriveSeed } from '../sim/rng.js';
 import { freeSlot, countFree, legalTiles, canPlace, positionClass, placeClass, basePositionClass, parseKey, tileKey, FIELD, pieceDir, boardTileOf, BOSS_MIRROR_COL } from './board.js';
 import { rotateOffset, normDir, mirrorDir, oppositeDir } from '../sim/dir.js';
@@ -1396,7 +1398,8 @@ export function fieldModel(m, ps = null, body = false) {
     // the right player fights the mirror image of the routes that end on the left goal (its own copy of the leader)
     if (!boss || boss.side !== 'R' || !Array.isArray(rt.end) || rt.end[1] > BOSS_MID_COL) return rt;
     const mc = ([r, c]) => [r, BOSS_MIRROR_COL - c];
-    return { ...rt, start: mc(rt.start), end: mc(rt.end), checkpoints: Array.isArray(rt.checkpoints) ? rt.checkpoints.map(mc) : [] };
+    return { ...rt, start: mc(rt.start), end: mc(rt.end), checkpoints: Array.isArray(rt.checkpoints) ? rt.checkpoints.map(mc) : [],
+      steps: rt.steps?.map((step) => step.p ? { ...step, p: mc(step.p) } : step) };
   };
   const foes = new Map(); // DEF|RES → HP share of the round's enemies (effDps)
   const leadTiles = new Set();
@@ -1454,9 +1457,17 @@ export function fieldModel(m, ps = null, body = false) {
         const cps = boss && Array.isArray(rt.checkpoints) ? rt.checkpoints : [];
         // §37.74 a walking leader's checkpoints joined by the path it walks (bossGroundPath), not by straight lines (a
         // self-bound one never walks them: its candidates are the §37.61 body plans)
-        // On `patrol` steps it never reaches the goal: from the last checkpoint it goes back to the first (sim bosses.js patrolLoop).
-        const patrol = Array.isArray(rt.steps) && rt.steps.some((st) => st && st.t === 'patrol');
-        const real = boss && a.boss && !a.selfBound && cps.length ? bossGroundPath(m, [rt.start, ...cps, patrol ? cps[0] : rt.end]) : null;
+        let points = [rt.start, ...cps, rt.end];
+        if (boss && a.boss && rt.steps?.some((st) => st.t === 'patrol')) {
+          const legs = compileRoute(normalizeRoute(rt));
+          const loop = legs.findIndex((leg) => leg.patrolStart != null);
+          if (loop >= 0) {
+            const { patrolStart } = legs[loop];
+            points = [rt.start, ...legs.slice(0, loop + 1).filter((leg) => leg.r != null).map((leg) => [leg.r, leg.c]),
+              [legs[patrolStart].r, legs[patrolStart].c]];
+          }
+        }
+        const real = boss && a.boss && !a.selfBound && cps.length ? bossGroundPath(m, points) : null;
         const path = real || (Array.isArray(gpaths[key]) ? gpaths[key] : traceLine([rt.start, ...cps, rt.end]));
         const before = routesOut.length;
         pushRoute(path, a.n, a.air, a.hp / cnt, a.spd / cnt, dwell); // a hovering enemy: ground tiles, air unit

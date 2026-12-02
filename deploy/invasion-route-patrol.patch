@@ -1,0 +1,162 @@
+diff --git a/server/match/bot.js b/server/match/bot.js
+index befa691..0b3c794 100644
+--- a/server/match/bot.js
++++ b/server/match/bot.js
+@@ -99,6 +99,8 @@ import { refineFormationSteps } from './botFormationCandidates.js';
+ import { ASPD_MIN, COLS as SIM_COLS, TICK } from '../sim/constants.js';
+ import { rehearsalCap, RehearsalRun } from '../sim/rehearsal.js';
+ import { Grid } from '../sim/grid.js';
++import { compileRoute } from '../sim/ai.js';
++import { normalizeRoute } from '../sim/simdata.js';
+ import { deriveSeed } from '../sim/rng.js';
+ import { freeSlot, countFree, legalTiles, canPlace, positionClass, placeClass, basePositionClass, parseKey, tileKey, FIELD, pieceDir, boardTileOf, BOSS_MIRROR_COL } from './board.js';
+ import { rotateOffset, normDir, mirrorDir, oppositeDir } from '../sim/dir.js';
+@@ -1396,7 +1398,8 @@ export function fieldModel(m, ps = null, body = false) {
+     // the right player fights the mirror image of the routes that end on the left goal (its own copy of the leader)
+     if (!boss || boss.side !== 'R' || !Array.isArray(rt.end) || rt.end[1] > BOSS_MID_COL) return rt;
+     const mc = ([r, c]) => [r, BOSS_MIRROR_COL - c];
+-    return { ...rt, start: mc(rt.start), end: mc(rt.end), checkpoints: Array.isArray(rt.checkpoints) ? rt.checkpoints.map(mc) : [] };
++    return { ...rt, start: mc(rt.start), end: mc(rt.end), checkpoints: Array.isArray(rt.checkpoints) ? rt.checkpoints.map(mc) : [],
++      steps: rt.steps?.map((step) => step.p ? { ...step, p: mc(step.p) } : step) };
+   };
+   const foes = new Map(); // DEF|RES → HP share of the round's enemies (effDps)
+   const leadTiles = new Set();
+@@ -1454,9 +1457,17 @@ export function fieldModel(m, ps = null, body = false) {
+         const cps = boss && Array.isArray(rt.checkpoints) ? rt.checkpoints : [];
+         // §37.74 a walking leader's checkpoints joined by the path it walks (bossGroundPath), not by straight lines (a
+         // self-bound one never walks them: its candidates are the §37.61 body plans)
+-        // On `patrol` steps it never reaches the goal: from the last checkpoint it goes back to the first (sim bosses.js patrolLoop).
+-        const patrol = Array.isArray(rt.steps) && rt.steps.some((st) => st && st.t === 'patrol');
+-        const real = boss && a.boss && !a.selfBound && cps.length ? bossGroundPath(m, [rt.start, ...cps, patrol ? cps[0] : rt.end]) : null;
++        let points = [rt.start, ...cps, rt.end];
++        if (boss && a.boss && rt.steps?.some((st) => st.t === 'patrol')) {
++          const legs = compileRoute(normalizeRoute(rt));
++          const loop = legs.findIndex((leg) => leg.patrolStart != null);
++          if (loop >= 0) {
++            const { patrolStart } = legs[loop];
++            points = [rt.start, ...legs.slice(0, loop + 1).filter((leg) => leg.r != null).map((leg) => [leg.r, leg.c]),
++              [legs[patrolStart].r, legs[patrolStart].c]];
++          }
++        }
++        const real = boss && a.boss && !a.selfBound && cps.length ? bossGroundPath(m, points) : null;
+         const path = real || (Array.isArray(gpaths[key]) ? gpaths[key] : traceLine([rt.start, ...cps, rt.end]));
+         const before = routesOut.length;
+         pushRoute(path, a.n, a.air, a.hp / cnt, a.spd / cnt, dwell); // a hovering enemy: ground tiles, air unit
+diff --git a/server/sim/ai.js b/server/sim/ai.js
+index 936e746..48c6a64 100644
+--- a/server/sim/ai.js
++++ b/server/sim/ai.js
+@@ -526,9 +526,19 @@ export function compileRoute(route, rect = null) {
+   const legs = [];
+   const cr = (r) => (rect ? Math.max(rect.r0, Math.min(rect.r1, r)) : r);
+   const cc = (c) => (rect ? Math.max(rect.c0, Math.min(rect.c1, c)) : c);
+-  for (const cp of route.checkpoints || []) {
+-    if (cp.type === 'MOVE') legs.push({ t: 'move', r: cr(cp.pos[0]), c: cc(cp.pos[1]) });
+-    else if (cp.type === 'WAIT') legs.push({ t: 'wait', time: Number.isFinite(cp.time) ? Math.max(0, cp.time) : 0 });
++  const checkpoints = route.checkpoints || [];
++  let patrolStart = 0;
++  for (let i = 0; i < checkpoints.length; i++) {
++    const cp = checkpoints[i];
++    if (cp.type === 'MOVE' || cp.type === 'PATROL_MOVE') {
++      const leg = { t: 'move', r: cr(cp.pos[0]), c: cc(cp.pos[1]) };
++      // BasicCursor.PatrolMoveCheckpoint.NextCursor loops back within the group bounded by ordinary MOVE points.
++      if (cp.type === 'MOVE') patrolStart = legs.length + 1;
++      else if (legs.length > patrolStart && (!checkpoints[i + 1] || checkpoints[i + 1].type === 'MOVE')) {
++        leg.patrolStart = patrolStart;
++      }
++      legs.push(leg);
++    } else if (cp.type === 'WAIT') legs.push({ t: 'wait', time: Number.isFinite(cp.time) ? Math.max(0, cp.time) : 0 });
+     else if (cp.type === 'DISAPPEAR') legs.push({ t: 'disappear' });
+     else if (cp.type === 'APPEAR') legs.push({ t: 'appear', r: cr(cp.pos[0]), c: cc(cp.pos[1]) });
+   }
+@@ -820,7 +830,7 @@ function advanceRoute(b, e, dt, R, standing = false) {
+       if (leg.final) {
+         if (!portalPickup(b, e)) { b.leak(e); return; }
+       }
+-      R.legIdx++;
++      R.legIdx = leg.patrolStart ?? R.legIdx + 1;
+       R.pts = null;
+     }
+   }
+diff --git a/server/sim/content/bosses.js b/server/sim/content/bosses.js
+index 50f9cba..adfd14b 100644
+--- a/server/sim/content/bosses.js
++++ b/server/sim/content/bosses.js
+@@ -7,12 +7,11 @@
+ // constants ([ASSUMED] or PRTS-sourced). Boss HP rules ("<20 %", "≤50 %") read the leader's HP ratio, which the engine
+ // syncs from the shared pool, so both mirrored copies switch phase together.
+ //
+-// Wave template: branches / extraRoutes / devices / patrol steps are read from the template the battle was built
++// Wave template: branches / extraRoutes / devices are read from the template the battle was built
+ // from — `opts.waveTemplate|template|templateId|waveId` when the match passes it, else inferred from data/waves.json
+ // (the template whose leader spawn matches and whose route list equals battle.routes). Without a template the
+ // fallbacks spawn summons at the leader and route them to the nearest goal. Branch spawns keep their literal key
+ // unless the match passes the round's placeholder replacements as `opts.slotKeys` ({ NF: key, N: key, … }).
+-//   · patrol: a leader / part walking `patrol` steps loops them (never reaches the goal: 卢西恩 lpr 30, 铳, 碎铳之簧).
+ //   · 'boss_battle_multi_player' (铳, 卢西恩): with ≥2 players on the field the mirrored copy is spawned from the branch
+ //     (skipped if the match already spawned a second copy, or opts.bossMirror === false).
+ //
+@@ -72,7 +71,6 @@
+ 
+ import { MOVE_SCALE, MAX_ALIVE_ENEMIES } from '../constants.js';
+ import { aggroCmp, areaSelectable } from '../targeting.js';
+-import { compileRoute } from '../ai.js';
+ import { normalizeRoute } from '../simdata.js';
+ import {
+   ensureInstalled, abOf, attach, T, elem, hurt, targetsNear, allTargets, byPriority, areaAllies, areaAlliesInTiles, fieldAllies,
+@@ -230,19 +228,6 @@ export function templateOf(b) {
+   return st.tpl;
+ }
+ 
+-const legSig = (legs) => legs.map((l) => `${l.t}:${l.r ?? ''},${l.c ?? ''},${l.time ?? ''}`).join('|');
+-
+-/** Raw template route an enemy is walking (matched on compiled legs). */
+-function rawRouteOf(b, e, tpl) {
+-  if (!tpl || !e.route || !Array.isArray(e.route.legs)) return null;
+-  const sig = legSig(e.route.legs);
+-  for (const r of [...(tpl.routes || []), ...(tpl.extraRoutes || [])]) {
+-    if (!r) continue;
+-    try { if (legSig(compileRoute(normalizeRoute(r), b.rect)) === sig) return r; } catch { /* skip */ }
+-  }
+-  return null;
+-}
+-
+ /** Fallback route from a position to the nearest goal. */
+ function toGoal(b, x, y, motion = 'WALK') {
+   const ends = b.grid.specialTiles('end');
+@@ -321,23 +306,10 @@ function onSpawn(b, e) {
+   let list = [];
+   try { list = kit(ab, e, b, tpl) || []; } catch (err) { b._handlerError('content:bosses', e, err); }
+   attach(b, e, list);
+-  // patrol loop for leaders / parts
+-  const raw = rawRouteOf(b, e, tpl);
+-  if (raw && Array.isArray(raw.steps) && raw.steps.some((s) => s && s.t === 'patrol')) attach(b, e, [patrolLoop()]);
+   // mirrored leader for 2 players (boss_battle_multi_player)
+   if (e.isBoss || e.tag === 'boss') mirror(b, e, tpl);
+ }
+ 
+-function patrolLoop() {
+-  return {
+-    tick(b, e) {
+-      const R = e.route;
+-      if (!R || !Array.isArray(R.legs) || R.legs.length < 2) return;
+-      if (R.legIdx >= R.legs.length - 1) { R.legIdx = 0; R.pts = null; R.waitLeft = null; }
+-    },
+-  };
+-}
+-
+ function mirror(b, e, tpl) {
+   if (b.data.raw?.config?.version?.rules?.bossMirrorShare === false) return;
+   const st = stOf(b);
+diff --git a/server/sim/simdata.js b/server/sim/simdata.js
+index e586ce5..44a86bc 100644
+--- a/server/sim/simdata.js
++++ b/server/sim/simdata.js
+@@ -448,6 +448,7 @@ function portalAppear(cps) {
+ 
+ function normCpType(t) {
+   const s = String(t ?? 'MOVE').toUpperCase();
++  if (s === 'PATROL' || s === 'PATROL_MOVE') return 'PATROL_MOVE';
+   if (s.includes('DISAPPEAR')) return 'DISAPPEAR';
+   if (s.includes('APPEAR')) return 'APPEAR';
+   if (s.includes('WAIT')) return 'WAIT';

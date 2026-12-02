@@ -275,6 +275,17 @@ out of the far exit (`tile_telout`; both entrances feed [5,10], the pairing of e
 of the data) after 3 s hidden inside — the wait of the explicit crossings (85 of 95) — and walks on to the blue door
 on the entrance's side, where it leaks (ai.js portalPickup; [ASSUMED] the pairing and the 3 s).
 
+Routes preserve `PATROL_MOVE` (compact `steps[].t: 'patrol'`). At the end of a patrol group the cursor returns to the first
+checkpoint in that group; an ordinary `MOVE` separates groups. A single patrol point with no earlier checkpoint in its
+group continues normally. This is route behavior for any enemy, including leaders, their parts and their mirrored
+copies. The leader's ground-route model for AI deployment traces the same loop. Path-based tactical point and trap
+placement includes the patrol return and skips unreachable checkpoints and teleport jumps.
+
+Movement checkpoints and `APPEAR_AT_POS` preserve their XY `reachOffset`. A random movement offset stays fixed
+for that visit. `MAP_OFFSET_MOVE` adds the fixed offset to the draw and participates in patrols. An explicit
+`reachDistance` above 0.05 can finish movement before the center. `WAIT_FOR_PLAY_TIME` (compact `{t:'wait',
+s:seconds, until:'WAIT_FOR_PLAY_TIME'}`) uses the battle clock, while a regular `wait` starts on arrival.
+
 A `bounty` pays `coins` once, when the enemy really dies (not a knock-out it survives; a leak pays nothing), to
 `Battle._bountyPayee`: the player of the operator or summon that dealt the blow, if that player is in the battle; any
 other death (无来源 damage such as 活性源石, its own HP loss, another enemy, an ownerless unit) pays `ownerPlayerId` when

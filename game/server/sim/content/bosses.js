@@ -7,12 +7,11 @@
 // constants ([ASSUMED] or PRTS-sourced). Boss HP rules ("<20 %", "≤50 %") read the leader's HP ratio, which the engine
 // syncs from the shared pool, so both mirrored copies switch phase together.
 //
-// Wave template: branches / extraRoutes / devices / patrol steps are read from the template the battle was built
+// Wave template: branches / extraRoutes / devices are read from the template the battle was built
 // from — `opts.waveTemplate|template|templateId|waveId` when the match passes it, else inferred from data/waves.json
 // (the template whose leader spawn matches and whose route list equals battle.routes). Without a template the
 // fallbacks spawn summons at the leader and route them to the nearest goal. Branch spawns keep their literal key
 // unless the match passes the round's placeholder replacements as `opts.slotKeys` ({ NF: key, N: key, … }).
-//   · patrol: a leader / part walking `patrol` steps loops them (never reaches the goal: 卢西恩 lpr 30, 铳, 碎铳之簧).
 //   · 'boss_battle_multi_player' (铳, 卢西恩): with ≥2 players on the field the mirrored copy is spawned from the branch
 //     (skipped if the match already spawned a second copy, or opts.bossMirror === false).
 //
@@ -72,7 +71,6 @@
 
 import { MOVE_SCALE, MAX_ALIVE_ENEMIES } from '../constants.js';
 import { aggroCmp, areaSelectable } from '../targeting.js';
-import { compileRoute } from '../ai.js';
 import { normalizeRoute } from '../simdata.js';
 import {
   ensureInstalled, abOf, attach, T, elem, hurt, targetsNear, allTargets, byPriority, areaAllies, areaAlliesInTiles, fieldAllies,
@@ -230,19 +228,6 @@ export function templateOf(b) {
   return st.tpl;
 }
 
-const legSig = (legs) => legs.map((l) => `${l.t}:${l.r ?? ''},${l.c ?? ''},${l.time ?? ''}`).join('|');
-
-/** Raw template route an enemy is walking (matched on compiled legs). */
-function rawRouteOf(b, e, tpl) {
-  if (!tpl || !e.route || !Array.isArray(e.route.legs)) return null;
-  const sig = legSig(e.route.legs);
-  for (const r of [...(tpl.routes || []), ...(tpl.extraRoutes || [])]) {
-    if (!r) continue;
-    try { if (legSig(compileRoute(normalizeRoute(r), b.rect)) === sig) return r; } catch { /* skip */ }
-  }
-  return null;
-}
-
 /** Fallback route from a position to the nearest goal. */
 function toGoal(b, x, y, motion = 'WALK') {
   const ends = b.grid.specialTiles('end');
@@ -321,21 +306,8 @@ function onSpawn(b, e) {
   let list = [];
   try { list = kit(ab, e, b, tpl) || []; } catch (err) { b._handlerError('content:bosses', e, err); }
   attach(b, e, list);
-  // patrol loop for leaders / parts
-  const raw = rawRouteOf(b, e, tpl);
-  if (raw && Array.isArray(raw.steps) && raw.steps.some((s) => s && s.t === 'patrol')) attach(b, e, [patrolLoop()]);
   // mirrored leader for 2 players (boss_battle_multi_player)
   if (e.isBoss || e.tag === 'boss') mirror(b, e, tpl);
-}
-
-function patrolLoop() {
-  return {
-    tick(b, e) {
-      const R = e.route;
-      if (!R || !Array.isArray(R.legs) || R.legs.length < 2) return;
-      if (R.legIdx >= R.legs.length - 1) { R.legIdx = 0; R.pts = null; R.waitLeft = null; }
-    },
-  };
 }
 
 function mirror(b, e, tpl) {

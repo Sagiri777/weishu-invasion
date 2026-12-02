@@ -2025,12 +2025,25 @@ function resolveRoute(r) {
   const steps = [];
   let special = false;
   for (const c of r.checkpoints || []) {
+    const point = () => {
+      const offset = c.reachOffset;
+      const hasOffset = offset && (offset.x || offset.y);
+      const random = c.type !== 'APPEAR_AT_POS' && c.randomizeReachOffset === true;
+      const distance = c.type !== 'APPEAR_AT_POS' && c.reachDistance > 0.05;
+      if (hasOffset || random || distance) special = true;
+      return { p: pos(c.position),
+        ...(hasOffset ? { reachOffset: [cleanNum(offset.x), cleanNum(offset.y)] } : {}),
+        ...(random ? { randomizeReachOffset: true } : {}),
+        ...(distance ? { reachDistance: cleanNum(c.reachDistance) } : {}) };
+    };
     switch (c.type) {
-      case 'MOVE': checkpoints.push(pos(c.position)); steps.push({ t: 'move', p: pos(c.position) }); break;
-      case 'PATROL_MOVE': special = true; checkpoints.push(pos(c.position)); steps.push({ t: 'patrol', p: pos(c.position) }); break;
+      case 'MOVE': checkpoints.push(pos(c.position)); steps.push({ t: 'move', ...point() }); break;
+      case 'PATROL_MOVE': special = true; checkpoints.push(pos(c.position)); steps.push({ t: 'patrol', ...point() }); break;
+      case 'MAP_OFFSET_MOVE': special = true; checkpoints.push(pos(c.position)); steps.push({ t: 'map_offset_move', ...point() }); break;
       case 'WAIT_FOR_SECONDS': special = true; steps.push({ t: 'wait', s: c.time }); break;
       case 'DISAPPEAR': special = true; steps.push({ t: 'disappear' }); break;
-      case 'APPEAR_AT_POS': special = true; steps.push({ t: 'appear', p: pos(c.position) }); break;
+      case 'APPEAR_AT_POS': special = true; steps.push({ t: 'appear', ...point() }); break;
+      case 'WAIT_FOR_PLAY_TIME':
       case 'WAIT_CURRENT_FRAGMENT_TIME': case 'WAIT_CURRENT_WAVE_TIME': special = true; steps.push({ t: 'wait', s: c.time, until: c.type }); break;
       default: special = true; steps.push({ t: String(c.type).toLowerCase(), p: pos(c.position), s: c.time }); warn(`unknown checkpoint type ${c.type}`);
     }

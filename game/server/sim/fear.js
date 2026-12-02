@@ -208,8 +208,8 @@ export function moveFeared(b, e, dt) {
   // a waiting checkpoint of the route keeps counting down ("停驻时间会相应扣除恐惧生效时间")
   const R = e.route, leg = R && R.legs ? R.legs[R.legIdx] : null;
   if (leg && leg.t === 'wait') {
-    if (R.waitLeft == null) R.waitLeft = leg.time;
-    R.waitLeft -= dt;
+    if (leg.playTime) R.waitLeft = leg.time - (b.time + dt);
+    else R.waitLeft = (R.waitLeft ?? leg.time) - dt;
     if (R.waitLeft <= 1e-9) { R.waitLeft = null; R.legIdx++; }
   }
   if (R) R.pts = null;   // the route re-plans from wherever the fear leaves the unit

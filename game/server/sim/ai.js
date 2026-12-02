@@ -526,11 +526,29 @@ export function compileRoute(route, rect = null) {
   const legs = [];
   const cr = (r) => (rect ? Math.max(rect.r0, Math.min(rect.r1, r)) : r);
   const cc = (c) => (rect ? Math.max(rect.c0, Math.min(rect.c1, c)) : c);
-  for (const cp of route.checkpoints || []) {
-    if (cp.type === 'MOVE') legs.push({ t: 'move', r: cr(cp.pos[0]), c: cc(cp.pos[1]) });
-    else if (cp.type === 'WAIT') legs.push({ t: 'wait', time: Number.isFinite(cp.time) ? Math.max(0, cp.time) : 0 });
-    else if (cp.type === 'DISAPPEAR') legs.push({ t: 'disappear' });
-    else if (cp.type === 'APPEAR') legs.push({ t: 'appear', r: cr(cp.pos[0]), c: cc(cp.pos[1]) });
+  const checkpoints = route.checkpoints || [];
+  let patrolStart = 0;
+  for (let i = 0; i < checkpoints.length; i++) {
+    const cp = checkpoints[i];
+    if (cp.type === 'MOVE' || cp.type === 'PATROL_MOVE' || cp.type === 'MAP_OFFSET_MOVE') {
+      const leg = { t: 'move', r: cr(cp.pos[0]), c: cc(cp.pos[1]),
+        ...(cp.reachOffset ? { reachOffset: cp.reachOffset } : {}),
+        ...(cp.randomizeReachOffset ? { randomizeReachOffset: true } : {}),
+        ...(cp.type === 'MAP_OFFSET_MOVE' ? { mapOffset: true } : {}),
+        ...(cp.reachDistance ? { reachDistance: cp.reachDistance } : {}),
+      };
+      // BasicCursor.PatrolMoveCheckpoint.NextCursor loops back within the group bounded by ordinary MOVE points.
+      if (cp.type === 'MOVE') patrolStart = legs.length + 1;
+      else if (legs.length > patrolStart && (!checkpoints[i + 1] || checkpoints[i + 1].type === 'MOVE')) {
+        leg.patrolStart = patrolStart;
+      }
+      legs.push(leg);
+    } else if (cp.type === 'WAIT' || cp.type === 'WAIT_FOR_PLAY_TIME') {
+      legs.push({ t: 'wait', time: Number.isFinite(cp.time) ? Math.max(0, cp.time) : 0,
+        ...(cp.type === 'WAIT_FOR_PLAY_TIME' ? { playTime: true } : {}) });
+    } else if (cp.type === 'DISAPPEAR') legs.push({ t: 'disappear' });
+    else if (cp.type === 'APPEAR') legs.push({ t: 'appear', r: cr(cp.pos[0]), c: cc(cp.pos[1]),
+      ...(cp.reachOffset ? { reachOffset: cp.reachOffset } : {}) });
   }
   if (route.end) legs.push({ t: 'move', r: cr(route.end[0]), c: cc(route.end[1]), final: true });
   return legs;
@@ -554,15 +572,32 @@ const tileKey = (b, e) => {
   return b.grid.inBounds(r, c) ? r * COLS + c : -1;
 };
 
+function checkpointTarget(leg) {
+  const offset = leg.randomizeReachOffset && !leg.mapOffset ? null : leg.reachOffset;
+  return { x: leg.c + (offset?.[0] ?? 0), y: leg.r + (offset?.[1] ?? 0) };
+}
+
+function beginRandomCheckpoint(b, route, leg) {
+  if (!leg.randomizeReachOffset || route.reachTarget) return;
+  const target = checkpointTarget(leg);
+  const [dx, dy] = leg.reachOffset ?? [0, 0];
+  // [ASSUMED] As with spawn jitter, use the web engine's RNG. Draw once per visit, never during targeting or replans.
+  target.x += b.rng.range(-Math.abs(dx), Math.abs(dx));
+  target.y += b.rng.range(-Math.abs(dy), Math.abs(dy));
+  route.reachTarget = target;
+  route.pts = null;
+}
+
 /**
  * Build the waypoint list (world points) for the current move leg. Ground legs: the smoothed flow-field chain from
  * the enemy's tile (next[tile], next[next[tile]], …, the target) — straight to the target when no field reaches it.
  */
 function planLeg(b, e, leg) {
   const R = e.route;
+  const target = R.reachTarget ?? checkpointTarget(leg);
   let pts;
   if (e.motion === 'FLY') {
-    pts = [{ x: leg.c, y: leg.r }];
+    pts = [target];
   } else {
     const k = tileKey(b, e);
     const f = legField(b, leg.r, leg.c, k, R.allowDiagonal);
@@ -577,7 +612,8 @@ function planLeg(b, e, leg) {
       }
     }
     const last = pts[pts.length - 1];
-    if (!last || last.x !== leg.c || last.y !== leg.r) pts.push({ x: leg.c, y: leg.r });
+    if (last?.x === leg.c && last.y === leg.r) pts[pts.length - 1] = target;
+    else pts.push(target);
     // The smoothed chain is line-of-sight clear from the tile CENTRE only. An enemy re-planning off-centre (pushed,
     // released by 诱导, an obstacle change mid-segment) first steps back to its tile centre when the straight line to
     // the first waypoint would cut a tile it cannot walk (a fence corner, a crate) — else it would walk inside it.
@@ -640,7 +676,8 @@ export function remainingDistance(b, e) {
     const p = R.pts[R.ptIdx];
     d += hypot(p.x - e.x, p.y - e.y) + R.suffix[R.ptIdx];
   } else if (leg && leg.t === 'move') {
-    d += hypot(leg.c - e.x, leg.r - e.y);
+    const { x, y } = R.reachTarget ?? checkpointTarget(leg);
+    d += hypot(x - e.x, y - e.y);
   }
   return d;
 }
@@ -767,7 +804,8 @@ function advanceRoute(b, e, dt, R, standing = false) {
       continue;
     }
     if (leg.t === 'wait') {
-      if (R.waitLeft == null) R.waitLeft = leg.time;
+      if (leg.playTime) R.waitLeft = Math.max(0, leg.time - (b.time + dt - budget));
+      else if (R.waitLeft == null) R.waitLeft = leg.time;
       const use = Math.min(budget, R.waitLeft);
       R.waitLeft -= use;
       budget -= use;
@@ -783,7 +821,8 @@ function advanceRoute(b, e, dt, R, standing = false) {
       continue;
     }
     if (leg.t === 'appear') {
-      e.x = leg.c; e.y = leg.r;
+      const { x, y } = checkpointTarget(leg);
+      e.x = x; e.y = y;
       b._setHidden(e, false);
       // a relocation is a forced state switch: it ends a 失衡 (PRTS 失衡位移机制 「被强制切换至其他状态机」)
       e.unbalanceUntil = -Infinity;
@@ -792,6 +831,7 @@ function advanceRoute(b, e, dt, R, standing = false) {
     }
     // move
     if (standing) { e.moving = false; return; }   // the walking waits for the attack clip
+    beginRandomCheckpoint(b, R, leg);
     if (!R.pts || R.version !== b.grid.version) planLeg(b, e, leg);
     const speed = e.s.moveSpeed * MOVE_SCALE;
     if (speed <= 0) { e.moving = false; return; }
@@ -801,6 +841,14 @@ function advanceRoute(b, e, dt, R, standing = false) {
     while (dist > 1e-9 && steps-- > 0) { // loop-cap: step budget
       if (!R.pts || R.version !== b.grid.version) planLeg(b, e, leg);
       if (R.ptIdx >= R.pts.length) break;
+      // Explicit larger radii can skip the rest of the leg. Default legs keep the web cursor's center snap.
+      if (leg.reachDistance) {
+        const target = R.pts[R.pts.length - 1];
+        if (hypot(target.x - e.x, target.y - e.y) <= leg.reachDistance) {
+          R.ptIdx = R.pts.length;
+          break;
+        }
+      }
       const p = R.pts[R.ptIdx];
       const dx = p.x - e.x, dy = p.y - e.y;
       const d = hypot(dx, dy);
@@ -820,8 +868,9 @@ function advanceRoute(b, e, dt, R, standing = false) {
       if (leg.final) {
         if (!portalPickup(b, e)) { b.leak(e); return; }
       }
-      R.legIdx++;
+      R.legIdx = leg.patrolStart ?? R.legIdx + 1;
       R.pts = null;
+      R.reachTarget = null;
     }
   }
 }

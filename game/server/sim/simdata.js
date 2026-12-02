@@ -400,6 +400,16 @@ export function normalizeRoute(r) {
   const spawnRandom = xy(r.spawnRandom ?? r.spawnRandomRange).map((v) => Math.max(0, v));
   const spawnOffset = xy(r.spawnOffset);
   const cps = [];
+  const append = (type, pos, time, cp = {}) => {
+    const t = normCpType(type);
+    const reachOffset = xy(cp.reachOffset);
+    const reachDistance = num(cp.reachDistance);
+    cps.push({ type: t, pos: pos ?? [0, 0], time: num(time),
+      ...(reachOffset.some(Boolean) ? { reachOffset } : {}),
+      ...(cp.randomizeReachOffset === true ? { randomizeReachOffset: true } : {}),
+      ...(reachDistance > 0.05 ? { reachDistance } : {}),
+    });
+  };
   const route = { motion, start, end, checkpoints: cps,
     ...(spawnRandom.some(Boolean) ? { spawnRandom } : {}),
     ...(spawnOffset.some(Boolean) ? { spawnOffset } : {}),
@@ -407,20 +417,19 @@ export function normalizeRoute(r) {
   };
   if (Array.isArray(r.steps) && r.steps.length) {
     for (const st of r.steps) {
-      const t = String(st.t ?? st.type ?? 'move').toUpperCase();
-      cps.push({ type: normCpType(t), pos: pairOf(st.p ?? st.pos) ?? [0, 0], time: num(st.s ?? st.time, 0) });
+      append(st.until ?? st.t ?? st.type, pairOf(st.p ?? st.pos ?? st.position), st.s ?? st.time, st);
     }
     portalAppear(cps);
     return route;
   }
   for (const cp of r.checkpoints ?? r.cp ?? []) {
     if (Array.isArray(cp) && typeof cp[0] === 'number') {
-      cps.push({ type: 'MOVE', pos: [num(cp[0]), num(cp[1])], time: 0 });
+      append('MOVE', [num(cp[0]), num(cp[1])], 0);
     } else if (Array.isArray(cp)) {
       const [type, a, b, t] = cp;
-      cps.push({ type: normCpType(type), pos: [num(a), num(b)], time: num(t, 0) });
+      append(type, [num(a), num(b)], t);
     } else if (cp && typeof cp === 'object') {
-      cps.push({ type: normCpType(cp.type), pos: pairOf(cp.pos ?? cp.position ?? [cp.row, cp.col]) ?? [0, 0], time: num(cp.time ?? cp.t, 0) });
+      append(cp.type, pairOf(cp.pos ?? cp.position ?? [cp.row, cp.col]), cp.time ?? cp.t, cp);
     }
   }
   portalAppear(cps);
@@ -441,13 +450,16 @@ function portalAppear(cps) {
   for (let i = 0; i < cps.length; i++) {
     if (cps[i].type !== 'DISAPPEAR') continue;
     let j = i + 1;
-    while (j < cps.length && cps[j].type === 'WAIT') j++; // loop-cap: checkpoint index
-    if (cps[j] && cps[j].type === 'MOVE') cps.splice(j, 0, { type: 'APPEAR', pos: cps[j].pos.slice(), time: 0 });
+    while (j < cps.length && (cps[j].type === 'WAIT' || cps[j].type === 'WAIT_FOR_PLAY_TIME')) j++; // loop-cap: checkpoint index
+    if (cps[j]?.type === 'MOVE') cps.splice(j, 0, { type: 'APPEAR', pos: cps[j].pos.slice(), time: 0,
+      ...(!cps[j].randomizeReachOffset && cps[j].reachOffset ? { reachOffset: cps[j].reachOffset.slice() } : {}) });
   }
 }
 
 function normCpType(t) {
   const s = String(t ?? 'MOVE').toUpperCase();
+  if (s === 'PATROL' || s === 'PATROL_MOVE') return 'PATROL_MOVE';
+  if (s === 'MAP_OFFSET_MOVE' || s === 'WAIT_FOR_PLAY_TIME') return s;
   if (s.includes('DISAPPEAR')) return 'DISAPPEAR';
   if (s.includes('APPEAR')) return 'APPEAR';
   if (s.includes('WAIT')) return 'WAIT';
